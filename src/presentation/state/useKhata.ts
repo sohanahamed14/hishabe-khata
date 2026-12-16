@@ -4,12 +4,14 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type {
   AddContactInput,
   AddExpenseInput,
+  AddNoteInput,
   AddProductInput,
   AddStaffInput,
   CashAdjustmentInput,
   CollectDueInput,
   CreateEmiInput,
   KhataUseCases,
+  QuickSaleInput,
   RecordPurchaseInput,
   RecordSaleInput,
   RestockInput,
@@ -71,6 +73,10 @@ export function useKhata(useCases: KhataUseCases) {
       runAction(() => useCases.recordSale(input), 'Sale saved.', (next) =>
         setLastSale(next.sales[0] ?? null)
       ),
+    recordQuickSale: (input: QuickSaleInput) =>
+      runAction(() => useCases.recordQuickSale(input), 'Quick sale saved.', (next) =>
+        setLastSale(next.sales[0] ?? null)
+      ),
     voidSale: (saleId: string) =>
       runAction(() => useCases.voidSale(saleId), 'Sale voided. Stock and due restored.'),
     recordPurchase: (input: RecordPurchaseInput) =>
@@ -83,6 +89,14 @@ export function useKhata(useCases: KhataUseCases) {
       runAction(() => useCases.deleteProduct(productId), 'Moved product to Recycle Bin.'),
     restockProduct: (input: RestockInput) =>
       runAction(() => useCases.restockProduct(input), 'Stock +5 added.'),
+    restockAllLow: () =>
+      runAction(() => useCases.restockAllLow(), 'All low-stock items restocked.'),
+    addNote: (input: AddNoteInput) =>
+      runAction(() => useCases.addNote(input), 'Note saved.'),
+    toggleNote: (noteId: string) =>
+      runAction(() => useCases.toggleNote(noteId)),
+    deleteNote: (noteId: string) =>
+      runAction(() => useCases.deleteNote(noteId), 'Note deleted.'),
     collectDue: (input: CollectDueInput) =>
       runAction(() => useCases.collectDue(input), 'Due balance updated.'),
     addExpense: (input: AddExpenseInput) =>

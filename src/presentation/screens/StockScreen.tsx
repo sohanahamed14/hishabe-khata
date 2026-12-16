@@ -1,30 +1,42 @@
 import React, { useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { AddProductInput, RestockInput, UpdateProductInput } from '../../application/useCases';
-import { formatTaka, getExpiryStatus, isLowStock } from '../../domain/calculations';
+import {
+  buildReorderList,
+  buildReorderText,
+  formatTaka,
+  getExpiryStatus,
+  isLowStock,
+} from '../../domain/calculations';
 import type { Product, StaffRole } from '../../domain/types';
 import { colors } from '../theme';
 
 interface Props {
+  shopName: string;
   products: Product[];
   stockValue: number;
   activeRole: StaffRole;
   onRestock: (input: RestockInput) => Promise<boolean>;
+  onRestockAllLow: () => Promise<boolean>;
   onAddProduct: (input: AddProductInput) => Promise<boolean>;
   onUpdateProduct: (input: UpdateProductInput) => Promise<boolean>;
   onDeleteProduct: (productId: string) => Promise<boolean>;
 }
 
 export function StockScreen({
+  shopName,
   products,
   stockValue,
   activeRole,
   onRestock,
+  onRestockAllLow,
   onAddProduct,
   onUpdateProduct,
   onDeleteProduct,
 }: Props) {
   const isSalesOnly = activeRole === 'sales';
+  const reorderItems = !isSalesOnly ? buildReorderList(products) : [];
+  const reorderEstCost = reorderItems.reduce((sum, i) => sum + i.estimatedCost, 0);
 
   const [query, setQuery] = useState('');
   const [name, setName] = useState('');
@@ -120,6 +132,30 @@ export function StockScreen({
         <View style={styles.banner}>
           <Text style={styles.bannerLabel}>Total Stock Value (at cost)</Text>
           <Text style={styles.bannerValue}>{formatTaka(stockValue)}</Text>
+        </View>
+      )}
+
+      {!isSalesOnly && reorderItems.length > 0 && (
+        <View style={styles.reorderCard}>
+          <Text style={styles.reorderTitle}>
+            Smart Reorder List ({reorderItems.length} item{reorderItems.length > 1 ? 's' : ''} • Est. {formatTaka(reorderEstCost)})
+          </Text>
+          {reorderItems.slice(0, 4).map((item) => (
+            <Text key={item.productId} style={styles.reorderItem}>
+              • {item.productName}: order +{item.suggestedQty} (stock {item.currentStock})
+            </Text>
+          ))}
+          <View style={styles.row}>
+            <Pressable
+              style={[styles.addBtn, styles.flex]}
+              onPress={() => void Share.share({ message: buildReorderText(reorderItems, shopName) })}
+            >
+              <Text style={styles.addBtnText}>Share Order</Text>
+            </Pressable>
+            <Pressable style={[styles.restockAllBtn, styles.flex]} onPress={() => void onRestockAllLow()}>
+              <Text style={styles.restockAllText}>Restock All Low</Text>
+            </Pressable>
+          </View>
         </View>
       )}
 
@@ -277,4 +313,9 @@ const styles = StyleSheet.create({
   editBtn: { backgroundColor: colors.bg, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 8, alignItems: 'center', borderWidth: 1, borderColor: colors.border },
   editText: { color: colors.ink, fontWeight: '800', fontSize: 12 },
   editBox: { gap: 8, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 10 },
+  reorderCard: { backgroundColor: colors.warningSoft, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: '#FDE68A', gap: 6 },
+  reorderTitle: { fontSize: 13, fontWeight: '900', color: colors.ink },
+  reorderItem: { fontSize: 12, color: colors.ink },
+  restockAllBtn: { backgroundColor: colors.ink, paddingVertical: 10, borderRadius: 8, alignItems: 'center' },
+  restockAllText: { color: colors.brandYellow, fontWeight: '900', fontSize: 12 },
 });

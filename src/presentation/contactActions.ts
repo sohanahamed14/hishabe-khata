@@ -33,3 +33,20 @@ export function openSms(phone: string, body: string, onError: (message: string) 
     onError
   );
 }
+
+export function openWhatsApp(phone: string, body: string, onError: (message: string) => void) {
+  let digits = cleanPhone(phone).replace(/^\+/, '');
+  if (!digits) {
+    onError('No phone number saved for this contact.');
+    return Promise.resolve();
+  }
+  // Bangladesh local 11-digit mobile numbers (01XXXXXXXXX) -> 8801XXXXXXXXX
+  if (digits.length === 11 && digits.startsWith('01')) {
+    digits = `88${digits}`;
+  }
+  return open(
+    `https://wa.me/${digits}?text=${encodeURIComponent(body)}`,
+    'Cannot open WhatsApp.',
+    onError
+  );
+}

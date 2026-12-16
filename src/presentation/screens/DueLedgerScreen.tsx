@@ -3,7 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-
 import type { CollectDueInput } from '../../application/useCases';
 import { formatDate, formatTaka } from '../../domain/calculations';
 import type { ContactType, Due } from '../../domain/types';
-import { openCall, openSms } from '../contactActions';
+import { openCall, openSms, openWhatsApp } from '../contactActions';
 import { colors } from '../theme';
 
 interface Props {
@@ -26,12 +26,11 @@ export function DueLedgerScreen({ dues, shopName, onCollectDue, onError }: Props
     if (ok) setAmounts((prev) => ({ ...prev, [due.id]: '' }));
   };
 
-  const remind = (due: Due) =>
-    openSms(
-      due.phone,
-      `Dear ${due.partyName}, your due balance at ${shopName} is ${formatTaka(due.amount)}. Please pay soon. Thank you.`,
-      onError
-    );
+  const remindText = (due: Due) =>
+    `Dear ${due.partyName}, your due balance at ${shopName} is ${formatTaka(due.amount)}. Please pay soon. Thank you.`;
+
+  const remind = (due: Due) => openSms(due.phone, remindText(due), onError);
+  const remindWhatsApp = (due: Due) => openWhatsApp(due.phone, remindText(due), onError);
 
   return (
     <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
@@ -99,9 +98,14 @@ export function DueLedgerScreen({ dues, shopName, onCollectDue, onError }: Props
               <Text style={styles.callText}>Call</Text>
             </Pressable>
             {filter === 'customer' && (
-              <Pressable style={styles.remindBtn} onPress={() => remind(due)}>
-                <Text style={styles.remindText}>SMS Reminder</Text>
-              </Pressable>
+              <>
+                <Pressable style={styles.remindBtn} onPress={() => remind(due)}>
+                  <Text style={styles.remindText}>SMS</Text>
+                </Pressable>
+                <Pressable style={styles.waBtn} onPress={() => remindWhatsApp(due)}>
+                  <Text style={styles.waText}>WhatsApp</Text>
+                </Pressable>
+              </>
             )}
           </View>
         </View>
@@ -149,6 +153,8 @@ const styles = StyleSheet.create({
   settleText: { color: colors.brandYellow, fontWeight: '800', fontSize: 13 },
   callBtn: { flex: 1, paddingVertical: 9, borderRadius: 8, backgroundColor: colors.successSoft, alignItems: 'center' },
   callText: { color: colors.success, fontWeight: '800', fontSize: 12 },
-  remindBtn: { flex: 2, paddingVertical: 9, borderRadius: 8, backgroundColor: colors.blueSoft, alignItems: 'center' },
+  remindBtn: { flex: 1, paddingVertical: 9, borderRadius: 8, backgroundColor: colors.blueSoft, alignItems: 'center' },
   remindText: { color: colors.blue, fontWeight: '800', fontSize: 12 },
+  waBtn: { flex: 1.4, paddingVertical: 9, borderRadius: 8, backgroundColor: '#DCFCE7', borderWidth: 1, borderColor: '#86EFAC', alignItems: 'center' },
+  waText: { color: '#15803D', fontWeight: '900', fontSize: 12 },
 });

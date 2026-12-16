@@ -16,6 +16,7 @@ import type {
   Purchase,
   Sale,
   SaleItem,
+  ShopNote,
   StaffMember,
   StaffRole,
   TrashItem,
@@ -29,10 +30,27 @@ export interface CartLineInput {
 export interface RecordSaleInput {
   items: CartLineInput[];
   discount: number;
+  taxPercent?: number;
   paidAmount: number;
   paymentMethod: PaymentMethod;
   customerName?: string;
   customerPhone?: string;
+}
+
+export interface QuickSaleInput {
+  itemName?: string;
+  amount: number;
+  taxPercent?: number;
+  paidAmount: number;
+  paymentMethod: PaymentMethod;
+  customerName?: string;
+  customerPhone?: string;
+}
+
+export interface AddNoteInput {
+  text: string;
+  dueDate?: string;
+  urgent: boolean;
 }
 
 export interface RecordPurchaseInput {
@@ -70,6 +88,7 @@ export interface UpdateShopInput {
   ownerName: string;
   phone: string;
   businessType?: string;
+  dailySalesTarget?: number;
 }
 
 export interface CollectDueInput {
@@ -163,6 +182,7 @@ function normalizeSnapshot(raw: KhataSnapshot): KhataSnapshot {
     emiPlans: Array.isArray(r.emiPlans) ? r.emiPlans : [],
     staff: Array.isArray(r.staff) ? r.staff : [],
     trash: Array.isArray(r.trash) ? r.trash : [],
+    notes: Array.isArray(r.notes) ? r.notes : [],
   };
 }
 
@@ -211,7 +231,10 @@ export function createKhataUseCases(repo: KhataRepository) {
       const discount = Math.max(0, input.discount);
       if (discount > subtotal) throw new Error('Discount cannot exceed the subtotal.');
 
-      const totalAmount = subtotal - discount;
+      const afterDiscount = subtotal - discount;
+      const taxPercent = Math.max(0, Math.min(100, input.taxPercent ?? 0));
+      const taxAmount = Math.round((afterDiscount * taxPercent) / 100);
+      const totalAmount = afterDiscount + taxAmount;
       if (input.paidAmount < 0 || input.paidAmount > totalAmount) {
         throw new Error('Paid amount must be between 0 and the total.');
       }
@@ -233,6 +256,8 @@ export function createKhataUseCases(repo: KhataRepository) {
         items,
         subtotal,
         discount,
+        taxPercent: taxPercent > 0 ? taxPercent : undefined,
+        taxAmount: taxAmount > 0 ? taxAmount : undefined,
         totalAmount,
         paidAmount: input.paidAmount,
         dueAmount,
@@ -254,6 +279,64 @@ export function createKhataUseCases(repo: KhataRepository) {
           : snapshot.dues;
 
       const next: KhataSnapshot = { ...snapshot, products, dues, sales: [sale, ...snapshot.sales] };
+      await repo.save(next);
+      return next;
+    },
+
+    async recordQuickSale(input: QuickSaleInput): Promise<KhataSnapshot> {
+      if (!(input.amount > 0)) throw new Error('Sale amount must be greater than zero.');
+
+      const snapshot = await repo.load();
+      const taxPercent = Math.max(0, Math.min(100, input.taxPercent ?? 0));
+      const taxAmount = Math.round((input.amount * taxPercent) / 100);
+      const totalAmount = input.amount + taxAmount;
+
+      if (input.paidAmount < 0 || input.paidAmount > totalAmount) {
+        throw new Error('Paid amount must be between 0 and the total.');
+      }
+      const dueAmount = totalAmount - input.paidAmount;
+      const customerName = input.customerName?.trim() || undefined;
+      if (dueAmount > 0 && !customerName) {
+        throw new Error('Customer name is required when an amount is due.');
+      }
+
+      const now = new Date().toISOString();
+      const customerPhone =
+        input.customerPhone?.trim() ||
+        (customerName ? findPhone(snapshot, customerName, 'customer') : '') ||
+        undefined;
+
+      const sale: Sale = {
+        id: makeId('sale'),
+        items: [
+          {
+            productId: 'quick_tally',
+            productName: input.itemName?.trim() || 'Quick Sale',
+            quantity: 1,
+            unitPrice: input.amount,
+            unitCost: 0,
+          },
+        ],
+        subtotal: input.amount,
+        discount: 0,
+        taxPercent: taxPercent > 0 ? taxPercent : undefined,
+        taxAmount: taxAmount > 0 ? taxAmount : undefined,
+        totalAmount,
+        paidAmount: input.paidAmount,
+        dueAmount,
+        paymentMethod: input.paymentMethod,
+        customerName,
+        customerPhone,
+        voided: false,
+        createdAt: now,
+      };
+
+      const dues =
+        dueAmount > 0 && customerName
+          ? addToDue(snapshot.dues, customerName, customerPhone ?? '', 'customer', dueAmount, now)
+          : snapshot.dues;
+
+      const next: KhataSnapshot = { ...snapshot, dues, sales: [sale, ...snapshot.sales] };
       await repo.save(next);
       return next;
     },
@@ -695,6 +778,9 @@ export function createKhataUseCases(repo: KhataRepository) {
     async updateShop(input: UpdateShopInput): Promise<KhataSnapshot> {
       const shopName = input.shopName.trim();
       if (!shopName) throw new Error('Shop name is required.');
+      if (input.dailySalesTarget !== undefined && input.dailySalesTarget < 0) {
+        throw new Error('Daily sales target cannot be negative.');
+      }
 
       const snapshot = await repo.load();
       const next: KhataSnapshot = {
@@ -704,8 +790,65 @@ export function createKhataUseCases(repo: KhataRepository) {
           ownerName: input.ownerName.trim(),
           phone: input.phone.trim(),
           businessType: cleanOptionalText(input.businessType),
+          dailySalesTarget:
+            input.dailySalesTarget !== undefined
+              ? input.dailySalesTarget
+              : snapshot.shop.dailySalesTarget,
         },
       };
+      await repo.save(next);
+      return next;
+    },
+
+    async restockAllLow(): Promise<KhataSnapshot> {
+      const snapshot = await repo.load();
+      const lowIds = new Set(
+        snapshot.products.filter((p) => p.stock <= p.lowStockThreshold).map((p) => p.id)
+      );
+      if (lowIds.size === 0) throw new Error('No low-stock products to restock.');
+
+      const products = snapshot.products.map((p) => {
+        if (!lowIds.has(p.id)) return p;
+        const added = Math.max(5, p.lowStockThreshold * 3 - p.stock);
+        return { ...p, stock: p.stock + added };
+      });
+      const next: KhataSnapshot = { ...snapshot, products };
+      await repo.save(next);
+      return next;
+    },
+
+    async addNote(input: AddNoteInput): Promise<KhataSnapshot> {
+      const text = input.text.trim();
+      if (!text) throw new Error('Note text is required.');
+
+      const snapshot = await repo.load();
+      const note: ShopNote = {
+        id: makeId('note'),
+        text,
+        dueDate: cleanOptionalText(input.dueDate),
+        urgent: input.urgent,
+        done: false,
+        createdAt: new Date().toISOString(),
+      };
+      const next: KhataSnapshot = { ...snapshot, notes: [note, ...snapshot.notes] };
+      await repo.save(next);
+      return next;
+    },
+
+    async toggleNote(noteId: string): Promise<KhataSnapshot> {
+      const snapshot = await repo.load();
+      const notes = snapshot.notes.map((n) =>
+        n.id === noteId ? { ...n, done: !n.done } : n
+      );
+      const next: KhataSnapshot = { ...snapshot, notes };
+      await repo.save(next);
+      return next;
+    },
+
+    async deleteNote(noteId: string): Promise<KhataSnapshot> {
+      const snapshot = await repo.load();
+      const notes = snapshot.notes.filter((n) => n.id !== noteId);
+      const next: KhataSnapshot = { ...snapshot, notes };
       await repo.save(next);
       return next;
     },

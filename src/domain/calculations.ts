@@ -2,11 +2,14 @@
 
 import type {
   CashEntry,
+  ContactType,
   DashboardSummary,
   EmiPlan,
   KhataSnapshot,
+  PartyLedgerEntry,
   Period,
   Product,
+  ReorderItem,
   Sale,
   ShopProfile,
   TopProduct,
@@ -185,6 +188,8 @@ export function computeDashboardSummary(
     expiredCount: expiryStatuses.filter((s) => s === 'expired').length,
     activeEmiRemaining: snapshot.emiPlans.reduce((sum, p) => sum + getEmiRemaining(p), 0),
     drawerCash: snapshot.openingCash + allTimeCashIn - allTimeCashOut,
+    pendingNotesCount: snapshot.notes.filter((n) => !n.done).length,
+    urgentNotesCount: snapshot.notes.filter((n) => !n.done && n.urgent).length,
   };
 }
 
@@ -239,6 +244,9 @@ export function buildReceiptText(sale: Sale, shop: ShopProfile): string {
     '--------------------------',
     `Subtotal: ${formatTaka(sale.subtotal)}`,
     sale.discount > 0 ? `Discount: -${formatTaka(sale.discount)}` : '',
+    sale.taxAmount && sale.taxAmount > 0
+      ? `VAT/Tax (${sale.taxPercent ?? 0}%): +${formatTaka(sale.taxAmount)}`
+      : '',
     `Total: ${formatTaka(sale.totalAmount)}`,
     `Paid (${sale.paymentMethod.toUpperCase()}): ${formatTaka(sale.paidAmount)}`,
     sale.dueAmount > 0 ? `DUE: ${formatTaka(sale.dueAmount)}` : '',
@@ -290,4 +298,169 @@ export function buildReportText(
   }
 
   return lines.join('\n');
+}
+
+export function buildPartyLedger(
+  snapshot: KhataSnapshot,
+  partyName: string,
+  type: ContactType
+): { entries: PartyLedgerEntry[]; currentDue: number } {
+  const needle = partyName.trim().toLowerCase();
+  const entries: PartyLedgerEntry[] = [];
+
+  if (type === 'customer') {
+    for (const sale of snapshot.sales) {
+      if (sale.voided || sale.customerName?.trim().toLowerCase() !== needle) continue;
+      entries.push({
+        id: `sale_${sale.id}`,
+        date: sale.createdAt,
+        label: `Sale: ${describeSale(sale)}`,
+        debit: sale.totalAmount,
+        credit: sale.paidAmount,
+      });
+    }
+  } else {
+    for (const purchase of snapshot.purchases) {
+      if (purchase.supplierName.trim().toLowerCase() !== needle) continue;
+      entries.push({
+        id: `pur_${purchase.id}`,
+        date: purchase.createdAt,
+        label: `Purchase: ${purchase.productName} × ${purchase.quantity}`,
+        debit: purchase.paidAmount,
+        credit: purchase.totalCost,
+      });
+    }
+  }
+
+  for (const pay of snapshot.duePayments) {
+    if (pay.type !== type || pay.partyName.trim().toLowerCase() !== needle) continue;
+    entries.push({
+      id: `dp_${pay.id}`,
+      date: pay.createdAt,
+      label: type === 'customer' ? 'Due Collected' : 'Supplier Paid',
+      debit: type === 'customer' ? 0 : pay.amount,
+      credit: type === 'customer' ? pay.amount : 0,
+    });
+  }
+
+  entries.sort((a, b) => b.date.localeCompare(a.date));
+  const currentDue =
+    snapshot.dues.find((d) => d.type === type && d.partyName.trim().toLowerCase() === needle)
+      ?.amount ?? 0;
+
+  return { entries, currentDue };
+}
+
+export function buildPartyStatementText(
+  snapshot: KhataSnapshot,
+  partyName: string,
+  type: ContactType
+): string {
+  const { entries, currentDue } = buildPartyLedger(snapshot, partyName, type);
+  const lines = [
+    `${snapshot.shop.shopName} — ${type === 'customer' ? 'Customer' : 'Supplier'} Statement`,
+    `Party: ${partyName}`,
+    `Current Balance: ${formatTaka(currentDue)}`,
+    '--------------------------',
+    ...entries.slice(0, 15).map((e) => {
+      const parts = [
+        `${formatDate(e.date)} • ${e.label}`,
+        e.debit > 0 ? `Bill/Out: ${formatTaka(e.debit)}` : '',
+        e.credit > 0 ? `Paid/In: ${formatTaka(e.credit)}` : '',
+      ].filter(Boolean);
+      return parts.join(' | ');
+    }),
+    '--------------------------',
+    'Thank you!',
+  ];
+  return lines.join('\n');
+}
+
+export function buildReorderList(
+  products: Product[],
+  now: Date = new Date()
+): ReorderItem[] {
+  const list: ReorderItem[] = [];
+  for (const p of products) {
+    const low = isLowStock(p);
+    const exp = getExpiryStatus(p, now);
+    if (!low && exp !== 'soon' && exp !== 'expired') continue;
+    const suggestedQty = Math.max(5, p.lowStockThreshold * 3 - p.stock);
+    list.push({
+      productId: p.id,
+      productName: p.name,
+      currentStock: p.stock,
+      suggestedQty,
+      estimatedCost: suggestedQty * p.costPrice,
+      reason: low ? 'low-stock' : 'expiring',
+    });
+  }
+  return list;
+}
+
+export function buildReorderText(items: ReorderItem[], shopName: string): string {
+  const totalCost = items.reduce((sum, i) => sum + i.estimatedCost, 0);
+  const lines = [
+    `${shopName} — Purchase Reorder List`,
+    '--------------------------',
+    ...items.map(
+      (i, idx) =>
+        `${idx + 1}. ${i.productName} — Order ${i.suggestedQty} (Current: ${i.currentStock}, Est: ${formatTaka(i.estimatedCost)})`
+    ),
+    '--------------------------',
+    `Total Estimated Cost: ${formatTaka(totalCost)}`,
+  ];
+  return lines.join('\n');
+}
+
+function csvEscape(val: string | number | undefined): string {
+  const s = val === undefined ? '' : String(val);
+  if (/[",\n\r]/.test(s)) {
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+  return s;
+}
+
+export function buildSalesCsv(snapshot: KhataSnapshot): string {
+  const header = 'Date,Invoice,Items,Subtotal,Discount,Tax,Total,Paid,Due,Method,Customer,Status';
+  const rows = snapshot.sales.map((s) =>
+    [
+      s.createdAt.slice(0, 10),
+      s.id.slice(-6).toUpperCase(),
+      s.items.map((i) => `${i.productName} x${i.quantity}`).join('; '),
+      s.subtotal,
+      s.discount,
+      s.taxAmount ?? 0,
+      s.totalAmount,
+      s.paidAmount,
+      s.dueAmount,
+      s.paymentMethod.toUpperCase(),
+      s.customerName ?? '',
+      s.voided ? 'VOIDED' : 'OK',
+    ]
+      .map(csvEscape)
+      .join(',')
+  );
+  return [header, ...rows].join('\n');
+}
+
+export function buildStockCsv(snapshot: KhataSnapshot): string {
+  const header = 'SKU,Barcode,Name,Category,Cost,Sell,Stock,LowStockAt,Expiry,WarrantyMonths';
+  const rows = snapshot.products.map((p) =>
+    [
+      p.sku,
+      p.barcode ?? '',
+      p.name,
+      p.category,
+      p.costPrice,
+      p.sellPrice,
+      p.stock,
+      p.lowStockThreshold,
+      p.expiryDate ?? '',
+      p.warrantyMonths ?? '',
+    ]
+      .map(csvEscape)
+      .join(',')
+  );
+  return [header, ...rows].join('\n');
 }

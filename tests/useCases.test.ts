@@ -6,8 +6,13 @@ import test from 'node:test';
 import { createKhataUseCases } from '../src/application/useCases.ts';
 import {
   buildCashBook,
+  buildPartyLedger,
+  buildPartyStatementText,
   buildReceiptText,
+  buildReorderList,
   buildReportText,
+  buildSalesCsv,
+  buildStockCsv,
   computeDashboardSummary,
   getEmiRemaining,
   getExpiryStatus,
@@ -268,4 +273,99 @@ test('backup export then import restores data; bad input is rejected', async () 
 
   await assert.rejects(() => other.importBackup('not json'), /not valid JSON/);
   await assert.rejects(() => other.importBackup('{"foo":1}'), /Invalid backup/);
+});
+
+test('recordSale with VAT/Tax computes taxAmount, totalAmount & receipt VAT line', async () => {
+  const useCases = setup();
+  const after = await useCases.recordSale({
+    items: [{ productId: 'p1', quantity: 2 }], // 760
+    discount: 60, // afterDiscount = 700
+    taxPercent: 10, // tax = 70
+    paidAmount: 770,
+    paymentMethod: 'card',
+  });
+  const sale = after.sales[0]!;
+  assert.equal(sale.taxPercent, 10);
+  assert.equal(sale.taxAmount, 70);
+  assert.equal(sale.totalAmount, 770);
+
+  const receipt = buildReceiptText(sale, after.shop);
+  assert.match(receipt, /VAT\/Tax \(10%\): \+৳70/);
+});
+
+test('recordQuickSale logs sale without touching stock & tracks partial due', async () => {
+  const useCases = setup();
+  const before = await useCases.getSnapshot();
+  const after = await useCases.recordQuickSale({
+    itemName: 'Custom Bulk Order',
+    amount: 500,
+    paidAmount: 200,
+    paymentMethod: 'bkash',
+    customerName: 'Nadia Store',
+  });
+
+  assert.deepEqual(
+    after.products.map((p) => p.stock),
+    before.products.map((p) => p.stock)
+  );
+  const due = after.dues.find((d) => d.partyName === 'Nadia Store');
+  assert.equal(due?.amount, 300);
+});
+
+test('buildPartyLedger & buildPartyStatementText cover customer and supplier', () => {
+  const snapshot = createSeedSnapshot();
+  const cust = buildPartyLedger(snapshot, 'Rahim Store', 'customer');
+  assert.equal(cust.currentDue, 850);
+  assert.ok(cust.entries.length >= 1);
+
+  const sup = buildPartyLedger(snapshot, 'Dhaka Rice Mill', 'supplier');
+  assert.equal(sup.currentDue, 500);
+  assert.ok(sup.entries.length >= 1);
+
+  const stmt = buildPartyStatementText(snapshot, 'Rahim Store', 'customer');
+  assert.match(stmt, /Customer Statement/);
+  assert.match(stmt, /Rahim Store/);
+});
+
+test('buildReorderList & restockAllLow restock low-stock items', async () => {
+  const useCases = setup();
+  const initial = await useCases.getSnapshot();
+  const reorder = buildReorderList(initial.products);
+  assert.ok(reorder.some((i) => i.productId === 'p2'));
+  assert.ok(reorder.some((i) => i.productId === 'p4'));
+
+  const restocked = await useCases.restockAllLow();
+  assert.ok(restocked.products.find((p) => p.id === 'p2')!.stock > 5);
+  assert.ok(restocked.products.find((p) => p.id === 'p4')!.stock > 5);
+});
+
+test('Shop Notes: add, toggle, delete & pending/urgent summary counts', async () => {
+  const useCases = setup();
+  const added = await useCases.addNote({
+    text: 'Call sugar supplier',
+    dueDate: '2026-12-20',
+    urgent: true,
+  });
+  const noteId = added.notes[0]!.id;
+  const s1 = computeDashboardSummary(added, 'all');
+  assert.equal(s1.pendingNotesCount, 3); // 2 seed + 1 new
+  assert.equal(s1.urgentNotesCount, 2);
+
+  const toggled = await useCases.toggleNote(noteId);
+  assert.equal(toggled.notes[0]!.done, true);
+  assert.equal(computeDashboardSummary(toggled, 'all').pendingNotesCount, 2);
+
+  const deleted = await useCases.deleteNote(noteId);
+  assert.equal(deleted.notes.some((n) => n.id === noteId), false);
+});
+
+test('buildSalesCsv & buildStockCsv format valid CSV output', () => {
+  const snapshot = createSeedSnapshot();
+  const salesCsv = buildSalesCsv(snapshot);
+  assert.match(salesCsv, /^Date,Invoice,Items,/);
+  assert.match(salesCsv, /Miniket Rice/);
+
+  const stockCsv = buildStockCsv(snapshot);
+  assert.match(stockCsv, /^SKU,Barcode,Name,/);
+  assert.match(stockCsv, /8901001/);
 });

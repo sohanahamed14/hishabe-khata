@@ -29,6 +29,7 @@ export class AsyncStorageKhataRepository implements KhataRepository {
           emiPlans: Array.isArray(parsed.emiPlans) ? parsed.emiPlans : defaults.emiPlans,
           staff: Array.isArray(parsed.staff) ? parsed.staff : defaults.staff,
           trash: Array.isArray(parsed.trash) ? parsed.trash : [],
+          notes: Array.isArray(parsed.notes) ? parsed.notes : defaults.notes,
         };
       } catch {
         // Keep the unreadable bytes instead of silently destroying them.

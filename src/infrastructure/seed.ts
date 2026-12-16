@@ -18,6 +18,7 @@ export function createSeedSnapshot(): KhataSnapshot {
       ownerName: 'Sohan',
       phone: '01711-000111',
       businessType: 'Grocery',
+      dailySalesTarget: 5000,
     },
     products: [
       { id: 'p1', name: 'Miniket Rice (5kg)', sku: 'RICE-5K', barcode: '8901001', category: 'Grocery', costPrice: 340, sellPrice: 380, stock: 14, lowStockThreshold: 5 },
@@ -94,5 +95,22 @@ export function createSeedSnapshot(): KhataSnapshot {
       { id: 'stf_2', name: 'Rafi', phone: '01822-334455', role: 'sales', monthlySalary: 12000, pin: '1111', attendanceDates: [todayKey] },
     ],
     trash: [],
+    notes: [
+      {
+        id: 'note_1',
+        text: 'Order 10L Soybean Oil before Friday',
+        dueDate: dateDaysFromNow(2),
+        urgent: true,
+        done: false,
+        createdAt: isoDaysAgo(0),
+      },
+      {
+        id: 'note_2',
+        text: 'Collect ৳850 Baki from Rahim Store',
+        urgent: false,
+        done: false,
+        createdAt: isoDaysAgo(1),
+      },
+    ],
   };
 }

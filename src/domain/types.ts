@@ -12,6 +12,7 @@ export interface ShopProfile {
   ownerName: string;
   phone: string;
   businessType?: string;
+  dailySalesTarget?: number;
 }
 
 export interface Product {
@@ -42,6 +43,8 @@ export interface Sale {
   items: SaleItem[];
   subtotal: number;
   discount: number;
+  taxPercent?: number;
+  taxAmount?: number;
   totalAmount: number;
   paidAmount: number;
   dueAmount: number;
@@ -145,6 +148,32 @@ export interface TrashItem {
   payload: Product | Expense;
 }
 
+export interface ShopNote {
+  id: string;
+  text: string;
+  dueDate?: string;
+  urgent: boolean;
+  done: boolean;
+  createdAt: string;
+}
+
+export interface PartyLedgerEntry {
+  id: string;
+  date: string;
+  label: string;
+  debit: number;
+  credit: number;
+}
+
+export interface ReorderItem {
+  productId: string;
+  productName: string;
+  currentStock: number;
+  suggestedQty: number;
+  estimatedCost: number;
+  reason: 'low-stock' | 'expiring';
+}
+
 export interface KhataSnapshot {
   shop: ShopProfile;
   products: Product[];
@@ -159,6 +188,7 @@ export interface KhataSnapshot {
   emiPlans: EmiPlan[];
   staff: StaffMember[];
   trash: TrashItem[];
+  notes: ShopNote[];
 }
 
 export interface CashEntry {
@@ -195,4 +225,6 @@ export interface DashboardSummary {
   expiredCount: number;
   activeEmiRemaining: number;
   drawerCash: number;
+  pendingNotesCount: number;
+  urgentNotesCount: number;
 }

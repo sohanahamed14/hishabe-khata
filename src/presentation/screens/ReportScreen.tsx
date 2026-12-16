@@ -3,6 +3,8 @@ import { Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-nati
 import {
   buildCashBook,
   buildReportText,
+  buildSalesCsv,
+  buildStockCsv,
   computeDashboardSummary,
   formatDate,
   formatTaka,
@@ -61,6 +63,21 @@ export function ReportScreen({ snapshot }: Props) {
       >
         <Text style={styles.shareText}>Share Business Statement</Text>
       </Pressable>
+
+      <View style={styles.csvRow}>
+        <Pressable
+          style={styles.csvBtn}
+          onPress={() => void Share.share({ title: 'sales.csv', message: buildSalesCsv(snapshot) })}
+        >
+          <Text style={styles.csvText}>Export Sales CSV</Text>
+        </Pressable>
+        <Pressable
+          style={styles.csvBtn}
+          onPress={() => void Share.share({ title: 'stock.csv', message: buildStockCsv(snapshot) })}
+        >
+          <Text style={styles.csvText}>Export Stock CSV</Text>
+        </Pressable>
+      </View>
 
       <View style={styles.card}>
         <Text style={styles.cardTitle}>Cash Flow</Text>
@@ -164,6 +181,9 @@ const styles = StyleSheet.create({
   profitSub: { color: '#9CA3AF', fontSize: 12, marginTop: 4 },
   shareBtn: { backgroundColor: colors.brandYellow, paddingVertical: 12, borderRadius: 10, alignItems: 'center' },
   shareText: { color: colors.ink, fontWeight: '900', fontSize: 14 },
+  csvRow: { flexDirection: 'row', gap: 8 },
+  csvBtn: { flex: 1, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, paddingVertical: 10, borderRadius: 10, alignItems: 'center' },
+  csvText: { color: colors.ink, fontWeight: '800', fontSize: 12 },
   card: { backgroundColor: colors.surface, padding: 14, borderRadius: 12, borderWidth: 1, borderColor: colors.border, gap: 10 },
   cardTitle: { fontSize: 14, fontWeight: '800', color: colors.ink },
   cashRow: { flexDirection: 'row', gap: 8 },

@@ -3,7 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-
 import type { CreateEmiInput } from '../../application/useCases';
 import { formatTaka, getEmiRemaining, getNextEmiDueDate } from '../../domain/calculations';
 import type { EmiPlan } from '../../domain/types';
-import { openCall, openSms } from '../contactActions';
+import { openCall, openSms, openWhatsApp } from '../contactActions';
 import { colors } from '../theme';
 
 interface Props {
@@ -143,18 +143,32 @@ export function EmiScreen({
                 <Text style={styles.callText}>Call</Text>
               </Pressable>
               {!settled && (
-                <Pressable
-                  style={styles.smsBtn}
-                  onPress={() =>
-                    void openSms(
-                      plan.phone,
-                      `Dear ${plan.customerName}, your EMI installment of ${formatTaka(plan.installmentAmount)} for ${plan.itemName} at ${shopName} is due${nextDue ? ` on ${nextDue}` : ''}. Remaining: ${formatTaka(remaining)}.`,
-                      onError
-                    )
-                  }
-                >
-                  <Text style={styles.smsText}>SMS</Text>
-                </Pressable>
+                <>
+                  <Pressable
+                    style={styles.smsBtn}
+                    onPress={() =>
+                      void openSms(
+                        plan.phone,
+                        `Dear ${plan.customerName}, your EMI installment of ${formatTaka(plan.installmentAmount)} for ${plan.itemName} at ${shopName} is due${nextDue ? ` on ${nextDue}` : ''}. Remaining: ${formatTaka(remaining)}.`,
+                        onError
+                      )
+                    }
+                  >
+                    <Text style={styles.smsText}>SMS</Text>
+                  </Pressable>
+                  <Pressable
+                    style={styles.waBtn}
+                    onPress={() =>
+                      void openWhatsApp(
+                        plan.phone,
+                        `Dear ${plan.customerName}, your EMI installment of ${formatTaka(plan.installmentAmount)} for ${plan.itemName} at ${shopName} is due${nextDue ? ` on ${nextDue}` : ''}. Remaining: ${formatTaka(remaining)}.`,
+                        onError
+                      )
+                    }
+                  >
+                    <Text style={styles.waText}>WA</Text>
+                  </Pressable>
+                </>
               )}
             </View>
           </View>
@@ -189,4 +203,6 @@ const styles = StyleSheet.create({
   callText: { color: colors.success, fontWeight: '800', fontSize: 12 },
   smsBtn: { flex: 1, backgroundColor: colors.blueSoft, paddingVertical: 9, borderRadius: 8, alignItems: 'center' },
   smsText: { color: colors.blue, fontWeight: '800', fontSize: 12 },
+  waBtn: { flex: 1, backgroundColor: '#DCFCE7', borderWidth: 1, borderColor: '#86EFAC', paddingVertical: 9, borderRadius: 8, alignItems: 'center' },
+  waText: { color: '#15803D', fontWeight: '900', fontSize: 12 },
 });

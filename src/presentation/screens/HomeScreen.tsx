@@ -19,20 +19,23 @@ export type ScreenKey =
   | 'history'
   | 'report'
   | 'calculator'
+  | 'notes'
   | 'trash'
   | 'settings';
 
 interface Props {
   lang: Lang;
   activeRole: StaffRole;
+  dailySalesTarget: number;
   summary: DashboardSummary;
   sales: Sale[];
   onNavigate: (screen: ScreenKey) => void;
 }
 
-export function HomeScreen({ lang, activeRole, summary, sales, onNavigate }: Props) {
+export function HomeScreen({ lang, activeRole, dailySalesTarget, summary, sales, onNavigate }: Props) {
   const t = copy[lang];
   const isSalesOnly = activeRole === 'sales';
+  const targetPct = dailySalesTarget > 0 ? Math.min(100, Math.round((summary.totalSales / dailySalesTarget) * 100)) : 0;
 
   const allMenuItems: {
     key: ScreenKey;
@@ -89,6 +92,41 @@ export function HomeScreen({ lang, activeRole, summary, sales, onNavigate }: Pro
             />
           </View>
         </View>
+
+        {dailySalesTarget > 0 && (
+          <Pressable
+            style={styles.goalCard}
+            onPress={() => {
+              if (!isSalesOnly) onNavigate('settings');
+            }}
+          >
+            <View style={styles.goalRow}>
+              <Text style={styles.goalTitle}>
+                Daily Goal: {formatTaka(summary.totalSales)} / {formatTaka(dailySalesTarget)}
+              </Text>
+              <Text style={[styles.goalPct, targetPct >= 100 && styles.goalPctDone]}>{targetPct}%</Text>
+            </View>
+            <View style={styles.goalTrack}>
+              <View
+                style={[
+                  styles.goalFill,
+                  {
+                    width: `${Math.max(4, targetPct)}%`,
+                    backgroundColor: targetPct >= 100 ? colors.success : colors.brandYellowDark,
+                  },
+                ]}
+              />
+            </View>
+          </Pressable>
+        )}
+
+        <Pressable style={styles.notesBanner} onPress={() => onNavigate('notes')}>
+          <Text style={styles.notesText}>
+            📝 {summary.pendingNotesCount > 0
+              ? `${summary.pendingNotesCount} pending note(s)${summary.urgentNotesCount > 0 ? ` (${summary.urgentNotesCount} urgent)` : ''} — Tap to open`
+              : `${t.notes} & Reminders — Tap to add`}
+          </Text>
+        </Pressable>
 
         {summary.lowStockCount > 0 && (
           <Pressable style={styles.alertBanner} onPress={() => onNavigate('stock')}>
@@ -243,4 +281,26 @@ const styles = StyleSheet.create({
   saleName: { fontSize: 14, fontWeight: '700', color: colors.ink },
   saleMeta: { fontSize: 12, color: colors.muted, marginTop: 2 },
   saleAmount: { fontSize: 15, fontWeight: '800', color: colors.success },
+  goalCard: {
+    backgroundColor: colors.surface,
+    padding: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.border,
+    gap: 6,
+  },
+  goalRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  goalTitle: { fontSize: 12, fontWeight: '800', color: colors.ink },
+  goalPct: { fontSize: 12, fontWeight: '900', color: colors.warning },
+  goalPctDone: { color: colors.success },
+  goalTrack: { height: 8, borderRadius: 6, backgroundColor: colors.bg, overflow: 'hidden' },
+  goalFill: { height: '100%', borderRadius: 6 },
+  notesBanner: {
+    backgroundColor: colors.blueSoft,
+    padding: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+  },
+  notesText: { color: colors.blue, fontSize: 12, fontWeight: '800' },
 });

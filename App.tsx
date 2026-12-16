@@ -22,6 +22,7 @@ import { DueLedgerScreen } from './src/presentation/screens/DueLedgerScreen';
 import { EmiScreen } from './src/presentation/screens/EmiScreen';
 import { ExpenseScreen } from './src/presentation/screens/ExpenseScreen';
 import { HomeScreen, type ScreenKey } from './src/presentation/screens/HomeScreen';
+import { NotesScreen } from './src/presentation/screens/NotesScreen';
 import { PosScreen } from './src/presentation/screens/PosScreen';
 import { ReportScreen } from './src/presentation/screens/ReportScreen';
 import { SalesHistoryScreen } from './src/presentation/screens/SalesHistoryScreen';
@@ -165,6 +166,7 @@ export default function App() {
           <HomeScreen
             lang={lang}
             activeRole={activeRole}
+            dailySalesTarget={snapshot.shop.dailySalesTarget ?? 5000}
             summary={todaySummary}
             sales={snapshot.sales}
             onNavigate={setScreen}
@@ -176,6 +178,7 @@ export default function App() {
             products={snapshot.products}
             lastSale={khata.lastSale}
             onRecordSale={khata.recordSale}
+            onRecordQuickSale={khata.recordQuickSale}
             onDismissReceipt={khata.dismissReceipt}
           />
         )}
@@ -196,10 +199,12 @@ export default function App() {
         )}
         {snapshot && todaySummary && screen === 'stock' && (
           <StockScreen
+            shopName={snapshot.shop.shopName}
             products={snapshot.products}
             stockValue={todaySummary.stockValue}
             activeRole={activeRole}
             onRestock={khata.restockProduct}
+            onRestockAllLow={khata.restockAllLow}
             onAddProduct={khata.addProduct}
             onUpdateProduct={khata.updateProduct}
             onDeleteProduct={khata.deleteProduct}
@@ -243,10 +248,17 @@ export default function App() {
         )}
         {snapshot && screen === 'contact' && (
           <ContactScreen
-            contacts={snapshot.contacts}
-            dues={snapshot.dues}
+            snapshot={snapshot}
             onAddContact={khata.addContact}
             onError={khata.showError}
+          />
+        )}
+        {snapshot && screen === 'notes' && (
+          <NotesScreen
+            notes={snapshot.notes}
+            onAddNote={khata.addNote}
+            onToggleNote={khata.toggleNote}
+            onDeleteNote={khata.deleteNote}
           />
         )}
         {snapshot && screen === 'history' && (

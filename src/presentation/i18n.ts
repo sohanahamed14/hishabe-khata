@@ -25,6 +25,7 @@ export const copy = {
     report: 'Report',
     calculator: 'Calculator',
     trash: 'Recycle Bin',
+    notes: 'Notes',
     home: 'Home',
   },
   bn: {
@@ -49,6 +50,7 @@ export const copy = {
     report: 'রিপোর্ট',
     calculator: 'ক্যালকুলেটর',
     trash: 'রিসাইকেল বিন',
+    notes: 'নোট',
     home: 'হোম',
   },
 } as const;

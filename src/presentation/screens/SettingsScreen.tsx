@@ -36,6 +36,7 @@ export function SettingsScreen({
   const [ownerName, setOwnerName] = useState(shop.ownerName);
   const [phone, setPhone] = useState(shop.phone);
   const [businessType, setBusinessType] = useState(shop.businessType ?? '');
+  const [dailyTarget, setDailyTarget] = useState(String(shop.dailySalesTarget ?? 5000));
   const [restoreText, setRestoreText] = useState('');
 
   const exportBackup = async () => {
@@ -120,9 +121,24 @@ export function SettingsScreen({
           value={businessType}
           onChangeText={setBusinessType}
         />
+        <TextInput
+          style={styles.input}
+          placeholder="Daily Sales Target (৳)"
+          keyboardType="numeric"
+          value={dailyTarget}
+          onChangeText={setDailyTarget}
+        />
         <Pressable
           style={styles.btn}
-          onPress={() => onUpdateShop({ shopName, ownerName, phone, businessType })}
+          onPress={() =>
+            onUpdateShop({
+              shopName,
+              ownerName,
+              phone,
+              businessType,
+              dailySalesTarget: Number(dailyTarget) || 0,
+            })
+          }
         >
           <Text style={styles.btnText}>Save Profile</Text>
         </Pressable>
