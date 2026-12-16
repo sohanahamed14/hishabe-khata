@@ -3,9 +3,11 @@
 
 import type { KhataRepository } from '../domain/repositories';
 import type {
+  CashAdjustment,
   Contact,
   ContactType,
   Due,
+  EmiPlan,
   Expense,
   ExpenseCategory,
   KhataSnapshot,
@@ -14,6 +16,9 @@ import type {
   Purchase,
   Sale,
   SaleItem,
+  StaffMember,
+  StaffRole,
+  TrashItem,
 } from '../domain/types';
 
 export interface CartLineInput {
@@ -44,6 +49,9 @@ export interface AddProductInput {
   costPrice: number;
   sellPrice: number;
   stock: number;
+  barcode?: string;
+  expiryDate?: string;
+  warrantyMonths?: number;
 }
 
 export interface UpdateProductInput {
@@ -52,12 +60,16 @@ export interface UpdateProductInput {
   costPrice: number;
   sellPrice: number;
   lowStockThreshold: number;
+  barcode?: string;
+  expiryDate?: string;
+  warrantyMonths?: number;
 }
 
 export interface UpdateShopInput {
   shopName: string;
   ownerName: string;
   phone: string;
+  businessType?: string;
 }
 
 export interface CollectDueInput {
@@ -81,6 +93,29 @@ export interface AddContactInput {
 export interface RestockInput {
   productId: string;
   addedQty: number;
+}
+
+export interface CashAdjustmentInput {
+  direction: 'in' | 'out';
+  amount: number;
+  note: string;
+}
+
+export interface CreateEmiInput {
+  customerName: string;
+  phone: string;
+  itemName: string;
+  totalAmount: number;
+  downPayment: number;
+  installmentCount: number;
+}
+
+export interface AddStaffInput {
+  name: string;
+  phone: string;
+  role: StaffRole;
+  monthlySalary: number;
+  pin?: string;
 }
 
 function makeId(prefix: string): string {
@@ -115,14 +150,35 @@ function findPhone(snapshot: KhataSnapshot, name: string, type: ContactType): st
 function isBackupShape(value: unknown): value is KhataSnapshot {
   if (typeof value !== 'object' || value === null) return false;
   const v = value as Record<string, unknown>;
-  const lists = ['products', 'sales', 'purchases', 'dues', 'duePayments', 'expenses', 'contacts'];
-  return typeof v.shop === 'object' && v.shop !== null && lists.every((k) => Array.isArray(v[k]));
+  const coreLists = ['products', 'sales', 'purchases', 'dues', 'duePayments', 'expenses', 'contacts'];
+  return typeof v.shop === 'object' && v.shop !== null && coreLists.every((k) => Array.isArray(v[k]));
+}
+
+function normalizeSnapshot(raw: KhataSnapshot): KhataSnapshot {
+  const r = raw as Partial<KhataSnapshot>;
+  return {
+    ...raw,
+    openingCash: typeof r.openingCash === 'number' ? r.openingCash : 0,
+    cashAdjustments: Array.isArray(r.cashAdjustments) ? r.cashAdjustments : [],
+    emiPlans: Array.isArray(r.emiPlans) ? r.emiPlans : [],
+    staff: Array.isArray(r.staff) ? r.staff : [],
+    trash: Array.isArray(r.trash) ? r.trash : [],
+  };
+}
+
+function cleanOptionalText(val?: string): string | undefined {
+  const trimmed = val?.trim();
+  return trimmed ? trimmed : undefined;
+}
+
+function cleanOptionalMonths(val?: number): number | undefined {
+  return typeof val === 'number' && val > 0 ? Math.floor(val) : undefined;
 }
 
 export function createKhataUseCases(repo: KhataRepository) {
   return {
     async getSnapshot(): Promise<KhataSnapshot> {
-      return repo.load();
+      return normalizeSnapshot(await repo.load());
     },
 
     async recordSale(input: RecordSaleInput): Promise<KhataSnapshot> {
@@ -307,6 +363,9 @@ export function createKhataUseCases(repo: KhataRepository) {
         sellPrice: input.sellPrice,
         stock: Math.max(0, input.stock),
         lowStockThreshold: 5,
+        barcode: cleanOptionalText(input.barcode),
+        expiryDate: cleanOptionalText(input.expiryDate),
+        warrantyMonths: cleanOptionalMonths(input.warrantyMonths),
       };
 
       const next: KhataSnapshot = { ...snapshot, products: [product, ...snapshot.products] };
@@ -332,6 +391,9 @@ export function createKhataUseCases(repo: KhataRepository) {
               costPrice: input.costPrice,
               sellPrice: input.sellPrice,
               lowStockThreshold: input.lowStockThreshold,
+              barcode: cleanOptionalText(input.barcode),
+              expiryDate: cleanOptionalText(input.expiryDate),
+              warrantyMonths: cleanOptionalMonths(input.warrantyMonths),
             }
           : p
       );
@@ -342,11 +404,20 @@ export function createKhataUseCases(repo: KhataRepository) {
 
     async deleteProduct(productId: string): Promise<KhataSnapshot> {
       const snapshot = await repo.load();
-      if (!snapshot.products.some((p) => p.id === productId)) throw new Error('Product not found.');
-      // Past sales keep their own product name/price copy, so history stays intact.
+      const target = snapshot.products.find((p) => p.id === productId);
+      if (!target) throw new Error('Product not found.');
+
+      const trashEntry: TrashItem = {
+        id: makeId('tr'),
+        kind: 'product',
+        label: target.name,
+        deletedAt: new Date().toISOString(),
+        payload: target,
+      };
       const next: KhataSnapshot = {
         ...snapshot,
         products: snapshot.products.filter((p) => p.id !== productId),
+        trash: [trashEntry, ...snapshot.trash],
       };
       await repo.save(next);
       return next;
@@ -419,6 +490,190 @@ export function createKhataUseCases(repo: KhataRepository) {
       return next;
     },
 
+    async deleteExpense(expenseId: string): Promise<KhataSnapshot> {
+      const snapshot = await repo.load();
+      const target = snapshot.expenses.find((e) => e.id === expenseId);
+      if (!target) throw new Error('Expense not found.');
+
+      const trashEntry: TrashItem = {
+        id: makeId('tr'),
+        kind: 'expense',
+        label: target.title,
+        deletedAt: new Date().toISOString(),
+        payload: target,
+      };
+      const next: KhataSnapshot = {
+        ...snapshot,
+        expenses: snapshot.expenses.filter((e) => e.id !== expenseId),
+        trash: [trashEntry, ...snapshot.trash],
+      };
+      await repo.save(next);
+      return next;
+    },
+
+    async restoreTrashItem(trashId: string): Promise<KhataSnapshot> {
+      const snapshot = await repo.load();
+      const entry = snapshot.trash.find((t) => t.id === trashId);
+      if (!entry) throw new Error('Trash item not found.');
+
+      const remainingTrash = snapshot.trash.filter((t) => t.id !== trashId);
+      const next: KhataSnapshot =
+        entry.kind === 'product'
+          ? { ...snapshot, products: [entry.payload as Product, ...snapshot.products], trash: remainingTrash }
+          : { ...snapshot, expenses: [entry.payload as Expense, ...snapshot.expenses], trash: remainingTrash };
+
+      await repo.save(next);
+      return next;
+    },
+
+    async emptyTrash(): Promise<KhataSnapshot> {
+      const snapshot = await repo.load();
+      const next: KhataSnapshot = { ...snapshot, trash: [] };
+      await repo.save(next);
+      return next;
+    },
+
+    async setOpeningCash(amount: number): Promise<KhataSnapshot> {
+      if (amount < 0 || !Number.isFinite(amount)) {
+        throw new Error('Opening cash cannot be negative.');
+      }
+      const snapshot = await repo.load();
+      const next: KhataSnapshot = { ...snapshot, openingCash: amount };
+      await repo.save(next);
+      return next;
+    },
+
+    async addCashAdjustment(input: CashAdjustmentInput): Promise<KhataSnapshot> {
+      if (!(input.amount > 0)) throw new Error('Amount must be greater than zero.');
+      const snapshot = await repo.load();
+      const adj: CashAdjustment = {
+        id: makeId('adj'),
+        direction: input.direction,
+        amount: input.amount,
+        note: input.note.trim() || (input.direction === 'in' ? 'Manual Cash In' : 'Manual Cash Out'),
+        createdAt: new Date().toISOString(),
+      };
+      const next: KhataSnapshot = {
+        ...snapshot,
+        cashAdjustments: [adj, ...snapshot.cashAdjustments],
+      };
+      await repo.save(next);
+      return next;
+    },
+
+    async createEmiPlan(input: CreateEmiInput): Promise<KhataSnapshot> {
+      const customerName = input.customerName.trim();
+      const itemName = input.itemName.trim();
+      if (!customerName || !itemName) throw new Error('Customer and item name are required.');
+      if (!(input.totalAmount > 0)) throw new Error('Total amount must be positive.');
+      if (input.downPayment < 0 || input.downPayment >= input.totalAmount) {
+        throw new Error('Down payment must be less than total amount.');
+      }
+      if (!(input.installmentCount >= 1)) throw new Error('Installments must be at least 1.');
+
+      const financed = input.totalAmount - input.downPayment;
+      const installmentCount = Math.floor(input.installmentCount);
+      const installmentAmount = Math.ceil(financed / installmentCount);
+
+      const snapshot = await repo.load();
+      const plan: EmiPlan = {
+        id: makeId('emi'),
+        customerName,
+        phone: input.phone.trim() || findPhone(snapshot, customerName, 'customer'),
+        itemName,
+        totalAmount: input.totalAmount,
+        downPayment: input.downPayment,
+        installmentCount,
+        paidCount: 0,
+        installmentAmount,
+        startDate: new Date().toISOString(),
+        payments: [],
+      };
+      const next: KhataSnapshot = { ...snapshot, emiPlans: [plan, ...snapshot.emiPlans] };
+      await repo.save(next);
+      return next;
+    },
+
+    async payEmiInstallment(planId: string): Promise<KhataSnapshot> {
+      const snapshot = await repo.load();
+      const plan = snapshot.emiPlans.find((p) => p.id === planId);
+      if (!plan) throw new Error('EMI plan not found.');
+
+      const paidSoFar = plan.payments.reduce((sum, p) => sum + p.amount, 0);
+      const remaining = Math.max(0, plan.totalAmount - plan.downPayment - paidSoFar);
+      if (remaining <= 0) throw new Error('This EMI plan is already settled.');
+
+      const amount = Math.min(plan.installmentAmount, remaining);
+      const payment = { id: makeId('ep'), amount, paidAt: new Date().toISOString() };
+
+      const emiPlans = snapshot.emiPlans.map((p) =>
+        p.id === planId
+          ? { ...p, paidCount: p.paidCount + 1, payments: [...p.payments, payment] }
+          : p
+      );
+      const next: KhataSnapshot = { ...snapshot, emiPlans };
+      await repo.save(next);
+      return next;
+    },
+
+    async addStaff(input: AddStaffInput): Promise<KhataSnapshot> {
+      const name = input.name.trim();
+      if (!name) throw new Error('Staff name is required.');
+      if (input.monthlySalary < 0) throw new Error('Salary cannot be negative.');
+
+      const snapshot = await repo.load();
+      const member: StaffMember = {
+        id: makeId('stf'),
+        name,
+        phone: input.phone.trim(),
+        role: input.role,
+        monthlySalary: input.monthlySalary,
+        pin: cleanOptionalText(input.pin),
+        attendanceDates: [],
+      };
+      const next: KhataSnapshot = { ...snapshot, staff: [member, ...snapshot.staff] };
+      await repo.save(next);
+      return next;
+    },
+
+    async toggleStaffAttendance(staffId: string, dateKey?: string): Promise<KhataSnapshot> {
+      const day = dateKey ?? new Date().toISOString().slice(0, 10);
+      const snapshot = await repo.load();
+      if (!snapshot.staff.some((m) => m.id === staffId)) throw new Error('Staff member not found.');
+
+      const staff = snapshot.staff.map((m) => {
+        if (m.id !== staffId) return m;
+        const present = m.attendanceDates.includes(day);
+        return {
+          ...m,
+          attendanceDates: present
+            ? m.attendanceDates.filter((d) => d !== day)
+            : [...m.attendanceDates, day],
+        };
+      });
+      const next: KhataSnapshot = { ...snapshot, staff };
+      await repo.save(next);
+      return next;
+    },
+
+    async payStaffSalary(staffId: string): Promise<KhataSnapshot> {
+      const snapshot = await repo.load();
+      const member = snapshot.staff.find((m) => m.id === staffId);
+      if (!member) throw new Error('Staff member not found.');
+      if (!(member.monthlySalary > 0)) throw new Error('Set a positive monthly salary first.');
+
+      const expense: Expense = {
+        id: makeId('exp'),
+        title: `Salary: ${member.name}`,
+        category: 'salary',
+        amount: member.monthlySalary,
+        createdAt: new Date().toISOString(),
+      };
+      const next: KhataSnapshot = { ...snapshot, expenses: [expense, ...snapshot.expenses] };
+      await repo.save(next);
+      return next;
+    },
+
     async addContact(input: AddContactInput): Promise<KhataSnapshot> {
       const name = input.name.trim();
       const phone = input.phone.trim();
@@ -444,7 +699,12 @@ export function createKhataUseCases(repo: KhataRepository) {
       const snapshot = await repo.load();
       const next: KhataSnapshot = {
         ...snapshot,
-        shop: { shopName, ownerName: input.ownerName.trim(), phone: input.phone.trim() },
+        shop: {
+          shopName,
+          ownerName: input.ownerName.trim(),
+          phone: input.phone.trim(),
+          businessType: cleanOptionalText(input.businessType),
+        },
       };
       await repo.save(next);
       return next;
@@ -462,8 +722,9 @@ export function createKhataUseCases(repo: KhataRepository) {
         throw new Error('Backup is not valid JSON.');
       }
       if (!isBackupShape(parsed)) throw new Error('Invalid backup: missing shop data.');
-      await repo.save(parsed);
-      return parsed;
+      const normalized = normalizeSnapshot(parsed);
+      await repo.save(normalized);
+      return normalized;
     },
   };
 }

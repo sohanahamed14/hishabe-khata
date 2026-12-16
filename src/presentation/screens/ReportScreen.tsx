@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import {
   buildCashBook,
+  buildReportText,
   computeDashboardSummary,
   formatDate,
   formatTaka,
@@ -54,12 +55,19 @@ export function ReportScreen({ snapshot }: Props) {
         </Text>
       </View>
 
+      <Pressable
+        style={styles.shareBtn}
+        onPress={() => void Share.share({ message: buildReportText(snapshot, period) })}
+      >
+        <Text style={styles.shareText}>Share Business Statement</Text>
+      </Pressable>
+
       <View style={styles.card}>
         <Text style={styles.cardTitle}>Cash Flow</Text>
         <View style={styles.cashRow}>
           <CashBox label="Cash In" value={formatTaka(summary.cashIn)} color={colors.success} />
           <CashBox label="Cash Out" value={formatTaka(summary.cashOut)} color={colors.danger} />
-          <CashBox label="Balance" value={formatTaka(summary.cashBalance)} color={colors.ink} />
+          <CashBox label="Drawer" value={formatTaka(summary.drawerCash)} color={colors.ink} />
         </View>
       </View>
 
@@ -87,6 +95,7 @@ export function ReportScreen({ snapshot }: Props) {
         <StatLine label="Inventory value (cost)" value={formatTaka(summary.stockValue)} />
         <StatLine label="Customers owe you" value={formatTaka(summary.customerDue)} />
         <StatLine label="You owe suppliers" value={formatTaka(summary.supplierDue)} />
+        <StatLine label="Active EMI remaining" value={formatTaka(summary.activeEmiRemaining)} />
       </View>
 
       <View style={styles.card}>
@@ -153,6 +162,8 @@ const styles = StyleSheet.create({
   profitLabel: { color: '#D1D5DB', fontSize: 12, fontWeight: '600' },
   profitValue: { color: colors.brandYellow, fontSize: 26, fontWeight: '900' },
   profitSub: { color: '#9CA3AF', fontSize: 12, marginTop: 4 },
+  shareBtn: { backgroundColor: colors.brandYellow, paddingVertical: 12, borderRadius: 10, alignItems: 'center' },
+  shareText: { color: colors.ink, fontWeight: '900', fontSize: 14 },
   card: { backgroundColor: colors.surface, padding: 14, borderRadius: 12, borderWidth: 1, borderColor: colors.border, gap: 10 },
   cardTitle: { fontSize: 14, fontWeight: '800', color: colors.ink },
   cashRow: { flexDirection: 'row', gap: 8 },

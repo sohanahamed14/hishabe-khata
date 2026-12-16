@@ -7,10 +7,12 @@ import { colors } from '../theme';
 
 interface Props {
   shop: ShopProfile;
+  trashCount: number;
   authUser: AuthUser | null;
   authMode: AuthMode;
   onSignOut: () => Promise<void>;
   onOpenAuth: () => void;
+  onOpenTrash: () => void;
   onUpdateShop: (input: UpdateShopInput) => Promise<boolean>;
   onExportBackup: () => Promise<string>;
   onImportBackup: (json: string) => Promise<boolean>;
@@ -19,10 +21,12 @@ interface Props {
 
 export function SettingsScreen({
   shop,
+  trashCount,
   authUser,
   authMode,
   onSignOut,
   onOpenAuth,
+  onOpenTrash,
   onUpdateShop,
   onExportBackup,
   onImportBackup,
@@ -31,6 +35,7 @@ export function SettingsScreen({
   const [shopName, setShopName] = useState(shop.shopName);
   const [ownerName, setOwnerName] = useState(shop.ownerName);
   const [phone, setPhone] = useState(shop.phone);
+  const [businessType, setBusinessType] = useState(shop.businessType ?? '');
   const [restoreText, setRestoreText] = useState('');
 
   const exportBackup = async () => {
@@ -94,12 +99,31 @@ export function SettingsScreen({
         )}
       </View>
 
+      <Text style={styles.sectionTitle}>Recycle Bin</Text>
+      <View style={styles.card}>
+        <Text style={styles.hint}>
+          {trashCount} deleted item(s) waiting in Recycle Bin (restore anytime).
+        </Text>
+        <Pressable style={styles.btn} onPress={onOpenTrash}>
+          <Text style={styles.btnText}>Open Recycle Bin ({trashCount})</Text>
+        </Pressable>
+      </View>
+
       <Text style={styles.sectionTitle}>Shop Profile</Text>
       <View style={styles.card}>
         <TextInput style={styles.input} placeholder="Shop name" value={shopName} onChangeText={setShopName} />
         <TextInput style={styles.input} placeholder="Owner name" value={ownerName} onChangeText={setOwnerName} />
         <TextInput style={styles.input} placeholder="Shop phone" keyboardType="phone-pad" value={phone} onChangeText={setPhone} />
-        <Pressable style={styles.btn} onPress={() => onUpdateShop({ shopName, ownerName, phone })}>
+        <TextInput
+          style={styles.input}
+          placeholder="Business type (e.g. Grocery, Pharmacy)"
+          value={businessType}
+          onChangeText={setBusinessType}
+        />
+        <Pressable
+          style={styles.btn}
+          onPress={() => onUpdateShop({ shopName, ownerName, phone, businessType })}
+        >
           <Text style={styles.btnText}>Save Profile</Text>
         </Pressable>
         <Text style={styles.hint}>Shown on every receipt you share.</Text>

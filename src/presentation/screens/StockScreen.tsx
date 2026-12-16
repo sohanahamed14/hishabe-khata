@@ -1,13 +1,14 @@
 import React, { useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { AddProductInput, RestockInput, UpdateProductInput } from '../../application/useCases';
-import { formatTaka, isLowStock } from '../../domain/calculations';
-import type { Product } from '../../domain/types';
+import { formatTaka, getExpiryStatus, isLowStock } from '../../domain/calculations';
+import type { Product, StaffRole } from '../../domain/types';
 import { colors } from '../theme';
 
 interface Props {
   products: Product[];
   stockValue: number;
+  activeRole: StaffRole;
   onRestock: (input: RestockInput) => Promise<boolean>;
   onAddProduct: (input: AddProductInput) => Promise<boolean>;
   onUpdateProduct: (input: UpdateProductInput) => Promise<boolean>;
@@ -17,24 +18,39 @@ interface Props {
 export function StockScreen({
   products,
   stockValue,
+  activeRole,
   onRestock,
   onAddProduct,
   onUpdateProduct,
   onDeleteProduct,
 }: Props) {
+  const isSalesOnly = activeRole === 'sales';
+
   const [query, setQuery] = useState('');
   const [name, setName] = useState('');
   const [cost, setCost] = useState('');
   const [sell, setSell] = useState('');
   const [qty, setQty] = useState('');
+  const [barcode, setBarcode] = useState('');
+  const [expiryDate, setExpiryDate] = useState('');
+  const [warranty, setWarranty] = useState('');
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const [editCost, setEditCost] = useState('');
   const [editSell, setEditSell] = useState('');
   const [editLow, setEditLow] = useState('');
+  const [editBarcode, setEditBarcode] = useState('');
+  const [editExpiry, setEditExpiry] = useState('');
+  const [editWarranty, setEditWarranty] = useState('');
 
-  const visible = products.filter((p) => p.name.toLowerCase().includes(query.trim().toLowerCase()));
+  const needle = query.trim().toLowerCase();
+  const visible = products.filter(
+    (p) =>
+      p.name.toLowerCase().includes(needle) ||
+      p.sku.toLowerCase().includes(needle) ||
+      (p.barcode?.toLowerCase().includes(needle) ?? false)
+  );
 
   const handleAdd = async () => {
     const ok = await onAddProduct({
@@ -43,12 +59,18 @@ export function StockScreen({
       costPrice: Number(cost) || 0,
       sellPrice: Number(sell) || 0,
       stock: Number(qty) || 0,
+      barcode,
+      expiryDate,
+      warrantyMonths: Number(warranty) || undefined,
     });
     if (ok) {
       setName('');
       setCost('');
       setSell('');
       setQty('');
+      setBarcode('');
+      setExpiryDate('');
+      setWarranty('');
     }
   };
 
@@ -58,6 +80,9 @@ export function StockScreen({
     setEditCost(String(product.costPrice));
     setEditSell(String(product.sellPrice));
     setEditLow(String(product.lowStockThreshold));
+    setEditBarcode(product.barcode ?? '');
+    setEditExpiry(product.expiryDate ?? '');
+    setEditWarranty(product.warrantyMonths ? String(product.warrantyMonths) : '');
   };
 
   const saveEdit = async () => {
@@ -68,15 +93,18 @@ export function StockScreen({
       costPrice: Number(editCost) || 0,
       sellPrice: Number(editSell) || 0,
       lowStockThreshold: Number(editLow) || 0,
+      barcode: editBarcode,
+      expiryDate: editExpiry,
+      warrantyMonths: Number(editWarranty) || undefined,
     });
     if (ok) setEditingId(null);
   };
 
   const confirmDelete = (product: Product) => {
-    Alert.alert('Delete product?', `${product.name} will be removed. Past sales stay in history.`, [
+    Alert.alert('Move to Recycle Bin?', `${product.name} will be moved to Recycle Bin (restorable).`, [
       { text: 'Cancel', style: 'cancel' },
       {
-        text: 'Delete',
+        text: 'Move to Trash',
         style: 'destructive',
         onPress: () => {
           void onDeleteProduct(product.id);
@@ -88,29 +116,39 @@ export function StockScreen({
 
   return (
     <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-      <View style={styles.banner}>
-        <Text style={styles.bannerLabel}>Total Stock Value (at cost)</Text>
-        <Text style={styles.bannerValue}>{formatTaka(stockValue)}</Text>
-      </View>
-
-      <View style={styles.card}>
-        <Text style={styles.cardTitle}>Add New Product</Text>
-        <TextInput style={styles.input} placeholder="Product Name" value={name} onChangeText={setName} />
-        <View style={styles.row}>
-          <TextInput style={[styles.input, styles.flex]} placeholder="Cost ৳" keyboardType="numeric" value={cost} onChangeText={setCost} />
-          <TextInput style={[styles.input, styles.flex]} placeholder="Sell ৳" keyboardType="numeric" value={sell} onChangeText={setSell} />
-          <TextInput style={[styles.input, styles.flex]} placeholder="Qty" keyboardType="numeric" value={qty} onChangeText={setQty} />
+      {!isSalesOnly && (
+        <View style={styles.banner}>
+          <Text style={styles.bannerLabel}>Total Stock Value (at cost)</Text>
+          <Text style={styles.bannerValue}>{formatTaka(stockValue)}</Text>
         </View>
-        <Pressable style={styles.addBtn} onPress={handleAdd}>
-          <Text style={styles.addBtnText}>+ Add Product</Text>
-        </Pressable>
-      </View>
+      )}
+
+      {!isSalesOnly && (
+        <View style={styles.card}>
+          <Text style={styles.cardTitle}>Add New Product</Text>
+          <TextInput style={styles.input} placeholder="Product Name" value={name} onChangeText={setName} />
+          <View style={styles.row}>
+            <TextInput style={[styles.input, styles.flex]} placeholder="Cost ৳" keyboardType="numeric" value={cost} onChangeText={setCost} />
+            <TextInput style={[styles.input, styles.flex]} placeholder="Sell ৳" keyboardType="numeric" value={sell} onChangeText={setSell} />
+            <TextInput style={[styles.input, styles.flex]} placeholder="Qty" keyboardType="numeric" value={qty} onChangeText={setQty} />
+          </View>
+          <View style={styles.row}>
+            <TextInput style={[styles.input, styles.flex]} placeholder="Barcode (opt)" value={barcode} onChangeText={setBarcode} />
+            <TextInput style={[styles.input, styles.flex]} placeholder="Expiry YYYY-MM-DD" value={expiryDate} onChangeText={setExpiryDate} />
+            <TextInput style={[styles.input, styles.flex]} placeholder="Warranty (mo)" keyboardType="numeric" value={warranty} onChangeText={setWarranty} />
+          </View>
+          <Pressable style={styles.addBtn} onPress={handleAdd}>
+            <Text style={styles.addBtnText}>+ Add Product</Text>
+          </Pressable>
+        </View>
+      )}
 
       <Text style={styles.sectionTitle}>Stock List ({visible.length})</Text>
-      <TextInput style={styles.input} placeholder="Search product…" value={query} onChangeText={setQuery} />
+      <TextInput style={styles.input} placeholder="Search name or barcode…" value={query} onChangeText={setQuery} />
 
       {visible.map((product) => {
         const low = isLowStock(product);
+        const expiry = getExpiryStatus(product);
         const editing = editingId === product.id;
         return (
           <View key={product.id} style={styles.itemCard}>
@@ -118,13 +156,36 @@ export function StockScreen({
               <View style={styles.info}>
                 <Text style={styles.name}>{product.name}</Text>
                 <Text style={styles.meta}>
-                  Cost {formatTaka(product.costPrice)} • Sell {formatTaka(product.sellPrice)} • Profit{' '}
-                  {formatTaka(product.sellPrice - product.costPrice)}
+                  {isSalesOnly
+                    ? `Sell ${formatTaka(product.sellPrice)}`
+                    : `Cost ${formatTaka(product.costPrice)} • Sell ${formatTaka(product.sellPrice)} • Profit ${formatTaka(product.sellPrice - product.costPrice)}`}
+                  {product.barcode ? ` • #${product.barcode}` : ''}
                 </Text>
-                <View style={[styles.badge, low ? styles.badgeLow : styles.badgeOk]}>
-                  <Text style={[styles.badgeText, low ? styles.badgeTextLow : styles.badgeTextOk]}>
-                    {low ? `LOW STOCK: ${product.stock}` : `In Stock: ${product.stock}`}
-                  </Text>
+                <View style={styles.badgeRow}>
+                  <View style={[styles.badge, low ? styles.badgeLow : styles.badgeOk]}>
+                    <Text style={[styles.badgeText, low ? styles.badgeTextLow : styles.badgeTextOk]}>
+                      {low ? `LOW STOCK: ${product.stock}` : `In Stock: ${product.stock}`}
+                    </Text>
+                  </View>
+                  {expiry === 'expired' && (
+                    <View style={[styles.badge, styles.badgeLow]}>
+                      <Text style={[styles.badgeText, styles.badgeTextLow]}>EXPIRED</Text>
+                    </View>
+                  )}
+                  {expiry === 'soon' && (
+                    <View style={[styles.badge, styles.badgeWarn]}>
+                      <Text style={[styles.badgeText, styles.badgeTextWarn]}>
+                        Exp {product.expiryDate}
+                      </Text>
+                    </View>
+                  )}
+                  {product.warrantyMonths ? (
+                    <View style={[styles.badge, styles.badgeInfo]}>
+                      <Text style={[styles.badgeText, styles.badgeTextInfo]}>
+                        {product.warrantyMonths}m Warranty
+                      </Text>
+                    </View>
+                  ) : null}
                 </View>
               </View>
               <View style={styles.sideBtns}>
@@ -134,13 +195,15 @@ export function StockScreen({
                 >
                   <Text style={styles.restockText}>+5</Text>
                 </Pressable>
-                <Pressable style={styles.editBtn} onPress={() => (editing ? setEditingId(null) : startEdit(product))}>
-                  <Text style={styles.editText}>{editing ? 'Close' : 'Edit'}</Text>
-                </Pressable>
+                {!isSalesOnly && (
+                  <Pressable style={styles.editBtn} onPress={() => (editing ? setEditingId(null) : startEdit(product))}>
+                    <Text style={styles.editText}>{editing ? 'Close' : 'Edit'}</Text>
+                  </Pressable>
+                )}
               </View>
             </View>
 
-            {editing && (
+            {editing && !isSalesOnly && (
               <View style={styles.editBox}>
                 <TextInput style={styles.input} placeholder="Name" value={editName} onChangeText={setEditName} />
                 <View style={styles.row}>
@@ -149,11 +212,16 @@ export function StockScreen({
                   <TextInput style={[styles.input, styles.flex]} placeholder="Low at" keyboardType="numeric" value={editLow} onChangeText={setEditLow} />
                 </View>
                 <View style={styles.row}>
+                  <TextInput style={[styles.input, styles.flex]} placeholder="Barcode" value={editBarcode} onChangeText={setEditBarcode} />
+                  <TextInput style={[styles.input, styles.flex]} placeholder="YYYY-MM-DD" value={editExpiry} onChangeText={setEditExpiry} />
+                  <TextInput style={[styles.input, styles.flex]} placeholder="Warranty mo" keyboardType="numeric" value={editWarranty} onChangeText={setEditWarranty} />
+                </View>
+                <View style={styles.row}>
                   <Pressable style={[styles.addBtn, styles.flex]} onPress={saveEdit}>
                     <Text style={styles.addBtnText}>Save</Text>
                   </Pressable>
                   <Pressable style={[styles.deleteBtn, styles.flex]} onPress={() => confirmDelete(product)}>
-                    <Text style={styles.deleteText}>Delete</Text>
+                    <Text style={styles.deleteText}>Trash</Text>
                   </Pressable>
                 </View>
               </View>
@@ -192,12 +260,17 @@ const styles = StyleSheet.create({
   info: { flex: 1, gap: 4 },
   name: { fontSize: 14, fontWeight: '700', color: colors.ink },
   meta: { fontSize: 12, color: colors.muted },
+  badgeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   badge: { alignSelf: 'flex-start', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 },
   badgeLow: { backgroundColor: colors.dangerSoft },
   badgeOk: { backgroundColor: colors.successSoft },
+  badgeWarn: { backgroundColor: colors.warningSoft },
+  badgeInfo: { backgroundColor: colors.blueSoft },
   badgeText: { fontSize: 11, fontWeight: '700' },
   badgeTextLow: { color: colors.danger },
   badgeTextOk: { color: colors.success },
+  badgeTextWarn: { color: colors.warning },
+  badgeTextInfo: { color: colors.blue },
   sideBtns: { gap: 6 },
   restockBtn: { backgroundColor: colors.brandYellow, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 8, alignItems: 'center' },
   restockText: { color: colors.ink, fontWeight: '900' },

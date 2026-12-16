@@ -15,12 +15,12 @@ Infrastructure (device storage / seed / memory) ──────────�
 ## Layers
 
 1. **`src/domain/`** — pure rules, zero React/Expo imports.
-   - `types.ts`: `Sale` (multi-item invoice), `Due`, `DuePayment`, `Purchase`, `Product`, ...
+   - `types.ts`: `Sale`, `Due`, `DuePayment`, `Purchase`, `Product` (barcode, expiry, warranty), `CashAdjustment`, `EmiPlan`, `StaffMember`, `TrashItem`.
    - `repositories.ts`: `KhataRepository` port.
    - `auth.ts`: `AuthGateway` and `PendingEmailStore` ports.
-   - `calculations.ts`: `computeDashboardSummary(period)`, `buildCashBook` (derived, no extra state), `topProducts`, `buildReceiptText`.
+   - `calculations.ts`: `computeDashboardSummary(period)`, `buildCashBook` (derived from sales, dues, purchases, expenses, adjustments, EMI), `getExpiryStatus`, `getEmiRemaining`, `topProducts`, `buildReceiptText`, `buildReportText`.
 2. **`src/application/`** — workflows that enforce invariants:
-   - `useCases.ts`: `recordSale` (cart, discount, partial pay), `voidSale`, `recordPurchase`, `collectDue`, product CRUD, `exportBackup` / `importBackup`.
+   - `useCases.ts`: POS `recordSale`, `voidSale`, `recordPurchase`, `collectDue`, product CRUD + Recycle Bin (`deleteProduct`, `deleteExpense`, `restoreTrashItem`), Cash Box (`setOpeningCash`, `addCashAdjustment`), EMI (`createEmiPlan`, `payEmiInstallment`), Staff (`addStaff`, `toggleStaffAttendance`, `payStaffSalary`), `exportBackup` / `importBackup`.
    - `authUseCases.ts`: email/password sign-in/up, password reset, and passwordless email-link verification.
 3. **`src/infrastructure/`**
    - `asyncStorageRepo.ts`: saves to the device (offline).

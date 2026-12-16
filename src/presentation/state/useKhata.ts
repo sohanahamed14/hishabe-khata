@@ -5,7 +5,10 @@ import type {
   AddContactInput,
   AddExpenseInput,
   AddProductInput,
+  AddStaffInput,
+  CashAdjustmentInput,
   CollectDueInput,
+  CreateEmiInput,
   KhataUseCases,
   RecordPurchaseInput,
   RecordSaleInput,
@@ -77,13 +80,33 @@ export function useKhata(useCases: KhataUseCases) {
     updateProduct: (input: UpdateProductInput) =>
       runAction(() => useCases.updateProduct(input), 'Product updated.'),
     deleteProduct: (productId: string) =>
-      runAction(() => useCases.deleteProduct(productId), 'Product deleted.'),
+      runAction(() => useCases.deleteProduct(productId), 'Moved product to Recycle Bin.'),
     restockProduct: (input: RestockInput) =>
       runAction(() => useCases.restockProduct(input), 'Stock +5 added.'),
     collectDue: (input: CollectDueInput) =>
       runAction(() => useCases.collectDue(input), 'Due balance updated.'),
     addExpense: (input: AddExpenseInput) =>
       runAction(() => useCases.addExpense(input), 'Expense added.'),
+    deleteExpense: (expenseId: string) =>
+      runAction(() => useCases.deleteExpense(expenseId), 'Moved expense to Recycle Bin.'),
+    restoreTrashItem: (trashId: string) =>
+      runAction(() => useCases.restoreTrashItem(trashId), 'Item restored.'),
+    emptyTrash: () =>
+      runAction(() => useCases.emptyTrash(), 'Recycle Bin emptied.'),
+    setOpeningCash: (amount: number) =>
+      runAction(() => useCases.setOpeningCash(amount), 'Opening drawer cash updated.'),
+    addCashAdjustment: (input: CashAdjustmentInput) =>
+      runAction(() => useCases.addCashAdjustment(input), 'Cash Box entry saved.'),
+    createEmiPlan: (input: CreateEmiInput) =>
+      runAction(() => useCases.createEmiPlan(input), 'EMI plan created.'),
+    payEmiInstallment: (planId: string) =>
+      runAction(() => useCases.payEmiInstallment(planId), 'EMI installment collected.'),
+    addStaff: (input: AddStaffInput) =>
+      runAction(() => useCases.addStaff(input), 'Staff member added.'),
+    toggleStaffAttendance: (staffId: string) =>
+      runAction(() => useCases.toggleStaffAttendance(staffId), 'Attendance updated.'),
+    payStaffSalary: (staffId: string) =>
+      runAction(() => useCases.payStaffSalary(staffId), 'Salary paid & logged in Expense Book.'),
     addContact: (input: AddContactInput) =>
       runAction(() => useCases.addContact(input), 'Contact saved.'),
     updateShop: (input: UpdateShopInput) =>

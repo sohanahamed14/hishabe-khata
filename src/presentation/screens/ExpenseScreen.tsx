@@ -8,11 +8,12 @@ import { colors } from '../theme';
 interface Props {
   expenses: Expense[];
   onAddExpense: (input: AddExpenseInput) => Promise<boolean>;
+  onDeleteExpense: (expenseId: string) => Promise<boolean>;
 }
 
 const CATEGORIES: ExpenseCategory[] = ['rent', 'utility', 'transport', 'salary', 'other'];
 
-export function ExpenseScreen({ expenses, onAddExpense }: Props) {
+export function ExpenseScreen({ expenses, onAddExpense, onDeleteExpense }: Props) {
   const [title, setTitle] = useState('');
   const [amount, setAmount] = useState('');
   const [category, setCategory] = useState<ExpenseCategory>('utility');
@@ -74,11 +75,14 @@ export function ExpenseScreen({ expenses, onAddExpense }: Props) {
       <Text style={styles.sectionTitle}>Expense Book ({expenses.length})</Text>
       {expenses.map((exp) => (
         <View key={exp.id} style={styles.rowCard}>
-          <View>
+          <View style={styles.flex}>
             <Text style={styles.rowTitle}>{exp.title}</Text>
             <Text style={styles.rowSub}>{exp.category.toUpperCase()}</Text>
           </View>
           <Text style={styles.rowAmount}>-{formatTaka(exp.amount)}</Text>
+          <Pressable style={styles.trashBtn} onPress={() => void onDeleteExpense(exp.id)}>
+            <Text style={styles.trashText}>Trash</Text>
+          </Pressable>
         </View>
       ))}
     </ScrollView>
@@ -87,6 +91,7 @@ export function ExpenseScreen({ expenses, onAddExpense }: Props) {
 
 const styles = StyleSheet.create({
   container: { padding: 14, gap: 10 },
+  flex: { flex: 1 },
   banner: {
     backgroundColor: colors.dangerSoft,
     padding: 14,
@@ -140,10 +145,12 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
   },
   rowTitle: { fontSize: 14, fontWeight: '700', color: colors.ink },
   rowSub: { fontSize: 11, color: colors.muted, marginTop: 2 },
   rowAmount: { fontSize: 15, fontWeight: '800', color: colors.danger },
+  trashBtn: { backgroundColor: colors.dangerSoft, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 },
+  trashText: { color: colors.danger, fontSize: 11, fontWeight: '800' },
 });

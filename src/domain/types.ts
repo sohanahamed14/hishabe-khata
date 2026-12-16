@@ -1,15 +1,17 @@
 // LAYER 1: DOMAIN — Pure business entities and value types.
 // Rule: ZERO imports from React, Expo, or storage libraries.
 
-export type PaymentMethod = 'cash' | 'bkash' | 'nagad';
+export type PaymentMethod = 'cash' | 'bkash' | 'nagad' | 'card';
 export type ContactType = 'customer' | 'supplier';
 export type ExpenseCategory = 'rent' | 'utility' | 'transport' | 'salary' | 'other';
 export type Period = 'today' | 'week' | 'month' | 'all';
+export type StaffRole = 'owner' | 'manager' | 'sales';
 
 export interface ShopProfile {
   shopName: string;
   ownerName: string;
   phone: string;
+  businessType?: string;
 }
 
 export interface Product {
@@ -21,6 +23,9 @@ export interface Product {
   sellPrice: number;
   stock: number;
   lowStockThreshold: number;
+  barcode?: string;
+  expiryDate?: string;
+  warrantyMonths?: number;
 }
 
 export interface SaleItem {
@@ -94,6 +99,52 @@ export interface Contact {
   address?: string;
 }
 
+export interface CashAdjustment {
+  id: string;
+  direction: 'in' | 'out';
+  amount: number;
+  note: string;
+  createdAt: string;
+}
+
+export interface EmiPayment {
+  id: string;
+  amount: number;
+  paidAt: string;
+}
+
+export interface EmiPlan {
+  id: string;
+  customerName: string;
+  phone: string;
+  itemName: string;
+  totalAmount: number;
+  downPayment: number;
+  installmentCount: number;
+  paidCount: number;
+  installmentAmount: number;
+  startDate: string;
+  payments: EmiPayment[];
+}
+
+export interface StaffMember {
+  id: string;
+  name: string;
+  phone: string;
+  role: StaffRole;
+  monthlySalary: number;
+  pin?: string;
+  attendanceDates: string[];
+}
+
+export interface TrashItem {
+  id: string;
+  kind: 'product' | 'expense';
+  label: string;
+  deletedAt: string;
+  payload: Product | Expense;
+}
+
 export interface KhataSnapshot {
   shop: ShopProfile;
   products: Product[];
@@ -103,6 +154,11 @@ export interface KhataSnapshot {
   duePayments: DuePayment[];
   expenses: Expense[];
   contacts: Contact[];
+  openingCash: number;
+  cashAdjustments: CashAdjustment[];
+  emiPlans: EmiPlan[];
+  staff: StaffMember[];
+  trash: TrashItem[];
 }
 
 export interface CashEntry {
@@ -135,4 +191,8 @@ export interface DashboardSummary {
   supplierDue: number;
   lowStockCount: number;
   stockValue: number;
+  expiringSoonCount: number;
+  expiredCount: number;
+  activeEmiRemaining: number;
+  drawerCash: number;
 }

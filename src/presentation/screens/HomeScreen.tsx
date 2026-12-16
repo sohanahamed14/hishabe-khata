@@ -1,7 +1,7 @@
 import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { describeSale, formatTaka } from '../../domain/calculations';
-import type { DashboardSummary, Sale } from '../../domain/types';
+import type { DashboardSummary, Sale, StaffRole } from '../../domain/types';
 import { copy, type Lang } from '../i18n';
 import { colors } from '../theme';
 
@@ -11,33 +11,52 @@ export type ScreenKey =
   | 'buy'
   | 'due'
   | 'stock'
+  | 'cashBox'
+  | 'emi'
   | 'expense'
+  | 'staff'
   | 'contact'
   | 'history'
   | 'report'
+  | 'calculator'
+  | 'trash'
   | 'settings';
 
 interface Props {
   lang: Lang;
+  activeRole: StaffRole;
   summary: DashboardSummary;
   sales: Sale[];
   onNavigate: (screen: ScreenKey) => void;
 }
 
-export function HomeScreen({ lang, summary, sales, onNavigate }: Props) {
+export function HomeScreen({ lang, activeRole, summary, sales, onNavigate }: Props) {
   const t = copy[lang];
+  const isSalesOnly = activeRole === 'sales';
 
-  const menuItems: { key: ScreenKey; label: string; badge: string; bg: string; fg: string }[] = [
+  const allMenuItems: {
+    key: ScreenKey;
+    label: string;
+    badge: string;
+    bg: string;
+    fg: string;
+    ownerOnly?: boolean;
+  }[] = [
     { key: 'sell', label: t.sell, badge: 'POS', bg: colors.brandYellowSoft, fg: colors.ink },
     { key: 'buy', label: t.buy, badge: 'BUY', bg: colors.blueSoft, fg: colors.blue },
     { key: 'due', label: t.dueBook, badge: 'BAKI', bg: colors.dangerSoft, fg: colors.danger },
     { key: 'stock', label: t.stock, badge: 'STK', bg: colors.successSoft, fg: colors.success },
+    { key: 'cashBox', label: t.cashBox, badge: 'CASH', bg: colors.successSoft, fg: colors.success },
+    { key: 'emi', label: t.emi, badge: 'EMI', bg: colors.purpleSoft, fg: colors.purple },
     { key: 'expense', label: t.expense, badge: 'EXP', bg: colors.warningSoft, fg: colors.warning },
+    { key: 'staff', label: t.staff, badge: 'TEAM', bg: colors.blueSoft, fg: colors.blue },
     { key: 'contact', label: t.contact, badge: 'CRM', bg: colors.purpleSoft, fg: colors.purple },
     { key: 'history', label: t.history, badge: 'LOG', bg: colors.brandYellowSoft, fg: colors.ink },
-    { key: 'report', label: t.report, badge: 'RPT', bg: colors.blueSoft, fg: colors.blue },
+    { key: 'report', label: t.report, badge: 'RPT', bg: colors.blueSoft, fg: colors.blue, ownerOnly: true },
+    { key: 'calculator', label: t.calculator, badge: 'CALC', bg: colors.warningSoft, fg: colors.warning },
   ];
 
+  const menuItems = allMenuItems.filter((item) => !(isSalesOnly && item.ownerOnly));
   const recent = sales.filter((s) => !s.voided).slice(0, 4);
 
   return (
@@ -45,6 +64,14 @@ export function HomeScreen({ lang, summary, sales, onNavigate }: Props) {
       <View style={styles.yellowBand} />
 
       <View style={styles.content}>
+        {isSalesOnly && (
+          <Pressable style={styles.roleBanner} onPress={() => onNavigate('staff')}>
+            <Text style={styles.roleBannerText}>
+              Staff Mode Active (Profit & Reports hidden) — Tap to unlock Owner
+            </Text>
+          </Pressable>
+        )}
+
         <View style={styles.summaryCard}>
           <View style={styles.summaryRow}>
             <SummaryCell label={t.todaySell} value={formatTaka(summary.totalSales)} color={colors.success} />
@@ -55,7 +82,11 @@ export function HomeScreen({ lang, summary, sales, onNavigate }: Props) {
           <View style={styles.summaryRow}>
             <SummaryCell label={t.todayExpense} value={formatTaka(summary.totalExpenses)} color={colors.warning} />
             <View style={styles.dividerV} />
-            <SummaryCell label={t.todayProfit} value={formatTaka(summary.netProfit)} color={colors.ink} />
+            <SummaryCell
+              label={t.todayProfit}
+              value={isSalesOnly ? 'Restricted' : formatTaka(summary.netProfit)}
+              color={isSalesOnly ? colors.muted : colors.ink}
+            />
           </View>
         </View>
 
@@ -63,6 +94,14 @@ export function HomeScreen({ lang, summary, sales, onNavigate }: Props) {
           <Pressable style={styles.alertBanner} onPress={() => onNavigate('stock')}>
             <Text style={styles.alertText}>
               ⚠ {summary.lowStockCount} item(s) low on stock — Tap to restock
+            </Text>
+          </Pressable>
+        )}
+
+        {(summary.expiredCount > 0 || summary.expiringSoonCount > 0) && (
+          <Pressable style={styles.warnBanner} onPress={() => onNavigate('stock')}>
+            <Text style={styles.warnText}>
+              ⏰ {summary.expiredCount} expired, {summary.expiringSoonCount} expiring soon — Tap Stock
             </Text>
           </Pressable>
         )}
@@ -129,6 +168,13 @@ const styles = StyleSheet.create({
     borderBottomRightRadius: 20,
   },
   content: { paddingHorizontal: 14, marginTop: -44, gap: 12 },
+  roleBanner: {
+    backgroundColor: colors.ink,
+    padding: 9,
+    borderRadius: 10,
+    alignItems: 'center',
+  },
+  roleBannerText: { color: colors.brandYellow, fontSize: 12, fontWeight: '800' },
   summaryCard: {
     backgroundColor: colors.surface,
     borderRadius: 14,
@@ -151,6 +197,14 @@ const styles = StyleSheet.create({
     borderColor: '#FECACA',
   },
   alertText: { color: colors.danger, fontSize: 13, fontWeight: '700' },
+  warnBanner: {
+    backgroundColor: colors.warningSoft,
+    padding: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+  },
+  warnText: { color: colors.warning, fontSize: 13, fontWeight: '700' },
   sectionTitle: { fontSize: 15, fontWeight: '800', color: colors.ink, marginTop: 2 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   tile: {

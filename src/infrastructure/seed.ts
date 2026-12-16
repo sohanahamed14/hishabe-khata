@@ -6,15 +6,25 @@ function isoDaysAgo(days: number): string {
   return new Date(Date.now() - days * 86_400_000).toISOString();
 }
 
+function dateDaysFromNow(days: number): string {
+  return new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+}
+
 export function createSeedSnapshot(): KhataSnapshot {
+  const todayKey = new Date().toISOString().slice(0, 10);
   return {
-    shop: { shopName: 'Hishabe Khata', ownerName: 'Sohan', phone: '01711-000111' },
+    shop: {
+      shopName: 'Hishabe Khata',
+      ownerName: 'Sohan',
+      phone: '01711-000111',
+      businessType: 'Grocery',
+    },
     products: [
-      { id: 'p1', name: 'Miniket Rice (5kg)', sku: 'RICE-5K', category: 'Grocery', costPrice: 340, sellPrice: 380, stock: 14, lowStockThreshold: 5 },
-      { id: 'p2', name: 'Rupchanda Oil (1L)', sku: 'OIL-1L', category: 'Grocery', costPrice: 155, sellPrice: 175, stock: 4, lowStockThreshold: 5 },
-      { id: 'p3', name: 'Fresh Sugar (1kg)', sku: 'SGR-1K', category: 'Grocery', costPrice: 118, sellPrice: 135, stock: 22, lowStockThreshold: 6 },
-      { id: 'p4', name: 'Ispahani Tea (400g)', sku: 'TEA-400', category: 'Beverage', costPrice: 190, sellPrice: 220, stock: 3, lowStockThreshold: 5 },
-      { id: 'p5', name: 'Lux Soap Pack', sku: 'SOAP-01', category: 'Personal Care', costPrice: 48, sellPrice: 60, stock: 18, lowStockThreshold: 5 },
+      { id: 'p1', name: 'Miniket Rice (5kg)', sku: 'RICE-5K', barcode: '8901001', category: 'Grocery', costPrice: 340, sellPrice: 380, stock: 14, lowStockThreshold: 5 },
+      { id: 'p2', name: 'Rupchanda Oil (1L)', sku: 'OIL-1L', barcode: '8901002', category: 'Grocery', costPrice: 155, sellPrice: 175, stock: 4, lowStockThreshold: 5, expiryDate: dateDaysFromNow(12) },
+      { id: 'p3', name: 'Fresh Sugar (1kg)', sku: 'SGR-1K', barcode: '8901003', category: 'Grocery', costPrice: 118, sellPrice: 135, stock: 22, lowStockThreshold: 6 },
+      { id: 'p4', name: 'Ispahani Tea (400g)', sku: 'TEA-400', barcode: '8901004', category: 'Beverage', costPrice: 190, sellPrice: 220, stock: 3, lowStockThreshold: 5, warrantyMonths: 12 },
+      { id: 'p5', name: 'Lux Soap Pack', sku: 'SOAP-01', barcode: '8901005', category: 'Personal Care', costPrice: 48, sellPrice: 60, stock: 18, lowStockThreshold: 5 },
     ],
     sales: [
       {
@@ -60,5 +70,29 @@ export function createSeedSnapshot(): KhataSnapshot {
       { id: 'c3', name: 'Dhaka Rice Mill', phone: '01911-887766', type: 'supplier', address: 'Babubazar, Dhaka' },
       { id: 'c4', name: 'City Wholesale', phone: '01612-334455', type: 'supplier', address: 'Chawkbazar, Dhaka' },
     ],
+    openingCash: 5000,
+    cashAdjustments: [
+      { id: 'adj_1', direction: 'in', amount: 1000, note: 'Change float', createdAt: isoDaysAgo(0) },
+    ],
+    emiPlans: [
+      {
+        id: 'emi_1',
+        customerName: 'Salam Electronics',
+        phone: '01755-112233',
+        itemName: 'Rice Cooker',
+        totalAmount: 3600,
+        downPayment: 600,
+        installmentCount: 6,
+        paidCount: 1,
+        installmentAmount: 500,
+        startDate: isoDaysAgo(30),
+        payments: [{ id: 'ep_seed_1', amount: 500, paidAt: isoDaysAgo(1) }],
+      },
+    ],
+    staff: [
+      { id: 'stf_1', name: 'Sohan', phone: '01711-000111', role: 'owner', monthlySalary: 0, pin: '1234', attendanceDates: [todayKey] },
+      { id: 'stf_2', name: 'Rafi', phone: '01822-334455', role: 'sales', monthlySalary: 12000, pin: '1111', attendanceDates: [todayKey] },
+    ],
+    trash: [],
   };
 }

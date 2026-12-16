@@ -7,7 +7,10 @@ import { createKhataUseCases } from '../src/application/useCases.ts';
 import {
   buildCashBook,
   buildReceiptText,
+  buildReportText,
   computeDashboardSummary,
+  getEmiRemaining,
+  getExpiryStatus,
   topProducts,
 } from '../src/domain/calculations.ts';
 import { InMemoryKhataRepository } from '../src/infrastructure/inMemoryRepo.ts';
@@ -35,7 +38,7 @@ test('recordSale: multi-item cart with discount and partial payment creates cust
 
   const sale = after.sales[0]!;
   assert.equal(sale.items.length, 2);
-  assert.equal(sale.subtotal, 1060); // 2*380 + 5*60
+  assert.equal(sale.subtotal, 1060);
   assert.equal(sale.totalAmount, 1000);
   assert.equal(sale.dueAmount, 600);
   assert.equal(after.products.find((p) => p.id === 'p1')!.stock, 12);
@@ -83,7 +86,7 @@ test('recordPurchase adds stock and tracks unpaid supplier payable', async () =>
   assert.equal(after.products.find((p) => p.id === 'p2')!.stock, 14);
   const due = after.dues.find((d) => d.type === 'supplier' && d.partyName === 'City Wholesale');
   assert.equal(due?.amount, 500);
-  assert.equal(due?.phone, '01612-334455'); // resolved from contacts
+  assert.equal(due?.phone, '01612-334455');
 });
 
 test('collectDue supports partial payment, logs it, and removes the due when settled', async () => {
@@ -97,17 +100,111 @@ test('collectDue supports partial payment, logs it, and removes the due when set
   await assert.rejects(() => useCases.collectDue({ dueId: 'due_1', amount: 99999 }), /Cannot exceed/);
 });
 
-test('addProduct, updateProduct and deleteProduct manage the catalog', async () => {
+test('addProduct, updateProduct, deleteProduct (Recycle Bin) & restoreTrashItem', async () => {
   const useCases = setup();
-  const added = await useCases.addProduct({ name: 'Mustard Oil', category: 'Grocery', costPrice: 120, sellPrice: 145, stock: 8 });
+  const added = await useCases.addProduct({
+    name: 'Mustard Oil',
+    category: 'Grocery',
+    costPrice: 120,
+    sellPrice: 145,
+    stock: 8,
+    barcode: '8909999',
+    warrantyMonths: 6,
+  });
   const id = added.products[0]!.id;
+  assert.equal(added.products[0]!.barcode, '8909999');
 
-  const updated = await useCases.updateProduct({ id, name: 'Mustard Oil 500ml', costPrice: 125, sellPrice: 150, lowStockThreshold: 3 });
+  const updated = await useCases.updateProduct({
+    id,
+    name: 'Mustard Oil 500ml',
+    costPrice: 125,
+    sellPrice: 150,
+    lowStockThreshold: 3,
+  });
   assert.equal(updated.products[0]!.name, 'Mustard Oil 500ml');
   assert.equal(updated.products[0]!.lowStockThreshold, 3);
 
   const deleted = await useCases.deleteProduct(id);
   assert.equal(deleted.products.some((p) => p.id === id), false);
+  assert.equal(deleted.trash.length, 1);
+  assert.equal(deleted.trash[0]!.kind, 'product');
+
+  const restored = await useCases.restoreTrashItem(deleted.trash[0]!.id);
+  assert.equal(restored.products.some((p) => p.id === id), true);
+  assert.equal(restored.trash.length, 0);
+});
+
+test('deleteExpense moves to trash and emptyTrash clears it', async () => {
+  const useCases = setup();
+  const afterDel = await useCases.deleteExpense('exp_1');
+  assert.equal(afterDel.expenses.length, 0);
+  assert.equal(afterDel.trash.length, 1);
+
+  const emptied = await useCases.emptyTrash();
+  assert.equal(emptied.trash.length, 0);
+});
+
+test('Cash Box: opening cash & manual cash adjustments update drawerCash', async () => {
+  const useCases = setup();
+  await useCases.setOpeningCash(2000);
+  const afterAdj = await useCases.addCashAdjustment({
+    direction: 'out',
+    amount: 500,
+    note: 'Owner Draw',
+  });
+
+  const summary = computeDashboardSummary(afterAdj, 'all');
+  // Seed cashIn: 1140 + 700 + 200 + 1000(adj_1) + 600(emi down) + 500(emi pay) = 4140
+  // Seed cashOut: 2900 + 180 + 500(Owner Draw) = 3580
+  // Drawer = 2000 + 4140 - 3580 = 2560
+  assert.equal(summary.drawerCash, 2560);
+});
+
+test('EMI: createEmiPlan & payEmiInstallment update remaining balance & cash book', async () => {
+  const useCases = setup();
+  const created = await useCases.createEmiPlan({
+    customerName: 'Hasan Ali',
+    phone: '01700-111222',
+    itemName: 'Smart TV',
+    totalAmount: 15000,
+    downPayment: 3000,
+    installmentCount: 6,
+  });
+
+  const plan = created.emiPlans[0]!;
+  assert.equal(plan.installmentAmount, 2000);
+  assert.equal(getEmiRemaining(plan), 12000);
+
+  const afterPay = await useCases.payEmiInstallment(plan.id);
+  const updated = afterPay.emiPlans.find((p) => p.id === plan.id)!;
+  assert.equal(updated.paidCount, 1);
+  assert.equal(getEmiRemaining(updated), 10000);
+});
+
+test('Staff: addStaff, toggleStaffAttendance, and payStaffSalary create salary expense', async () => {
+  const useCases = setup();
+  const added = await useCases.addStaff({
+    name: 'Mina',
+    phone: '01900-222333',
+    role: 'manager',
+    monthlySalary: 15000,
+  });
+  const mina = added.staff[0]!;
+  const att = await useCases.toggleStaffAttendance(mina.id, '2026-12-16');
+  assert.deepEqual(att.staff[0]!.attendanceDates, ['2026-12-16']);
+
+  const paid = await useCases.payStaffSalary(mina.id);
+  assert.equal(paid.expenses[0]!.category, 'salary');
+  assert.equal(paid.expenses[0]!.amount, 15000);
+});
+
+test('getExpiryStatus classifies expired, soon, ok, and none', () => {
+  const now = new Date('2026-12-16T10:00:00Z');
+  const base = createSeedSnapshot().products[0]!;
+  assert.equal(getExpiryStatus({ ...base, expiryDate: undefined }, now), 'none');
+  assert.equal(getExpiryStatus({ ...base, expiryDate: '2026-12-10' }, now), 'expired');
+  assert.equal(getExpiryStatus({ ...base, expiryDate: '2026-12-25' }, now), 'soon');
+  assert.equal(getExpiryStatus({ ...base, expiryDate: '2027-06-01' }, now), 'ok');
 });
 
 test('dashboard summary is correct for all-time and today', () => {
@@ -120,26 +217,33 @@ test('dashboard summary is correct for all-time and today', () => {
   assert.equal(all.netProfit, 80);
   assert.equal(all.customerDue, 1170);
   assert.equal(all.supplierDue, 500);
+  assert.equal(all.activeEmiRemaining, 2500); // 3600 - 600 - 500
 
   const today = computeDashboardSummary(snapshot, 'today');
-  assert.equal(today.totalSales, 1840); // the 3-day-old due sale is excluded
-  assert.equal(today.netProfit, 20); // (1840 - 1640) - 180
-  assert.equal(today.cashIn, 1840);
+  assert.equal(today.totalSales, 1840);
+  assert.equal(today.netProfit, 20);
+  assert.equal(today.cashIn, 1840 + 1000); // sales + adj_1
   assert.equal(today.cashOut, 180);
 });
 
-test('cash book is derived from sales, due payments, purchases and expenses', () => {
+test('cash book includes sales, due payments, purchases, expenses, adjustments & EMI', () => {
   const book = buildCashBook(createSeedSnapshot());
   const cashIn = book.filter((e) => e.direction === 'in').reduce((s, e) => s + e.amount, 0);
   const cashOut = book.filter((e) => e.direction === 'out').reduce((s, e) => s + e.amount, 0);
-  assert.equal(cashIn, 1140 + 700 + 200); // two paid sales + Karim's payment
-  assert.equal(cashOut, 2900 + 180); // rice purchase paid + electricity
+  assert.equal(cashIn, 1140 + 700 + 200 + 1000 + 600 + 500);
+  assert.equal(cashOut, 2900 + 180);
 });
 
-test('topProducts ranks by revenue', () => {
-  const top = topProducts(createSeedSnapshot(), 'all');
+test('topProducts ranks by revenue & buildReportText formats statement', () => {
+  const snapshot = createSeedSnapshot();
+  const top = topProducts(snapshot, 'all');
   assert.equal(top[0]!.productName, 'Miniket Rice (5kg)');
   assert.equal(top[0]!.revenue, 1140);
+
+  const statement = buildReportText(snapshot, 'all');
+  assert.match(statement, /Business Statement/);
+  assert.match(statement, /Drawer Cash:/);
+  assert.match(statement, /Active EMI Remaining:/);
 });
 
 test('receipt text lists items, total, paid and due', async () => {
@@ -156,7 +260,9 @@ test('backup export then import restores data; bad input is rejected', async () 
   const useCases = setup();
   const json = await useCases.exportBackup();
 
-  const other = createKhataUseCases(new InMemoryKhataRepository({ ...createSeedSnapshot(), products: [] }));
+  const other = createKhataUseCases(
+    new InMemoryKhataRepository({ ...createSeedSnapshot(), products: [] })
+  );
   const restored = await other.importBackup(json);
   assert.equal(restored.products.length, 5);
 

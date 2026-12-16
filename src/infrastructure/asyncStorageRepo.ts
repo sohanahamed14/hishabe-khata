@@ -18,7 +18,18 @@ export class AsyncStorageKhataRepository implements KhataRepository {
     const raw = await AsyncStorage.getItem(STORAGE_KEY);
     if (raw) {
       try {
-        return JSON.parse(raw) as KhataSnapshot;
+        const parsed = JSON.parse(raw) as Partial<KhataSnapshot>;
+        const defaults = this.createInitial();
+        return {
+          ...defaults,
+          ...parsed,
+          shop: { ...defaults.shop, ...(parsed.shop ?? {}) },
+          openingCash: typeof parsed.openingCash === 'number' ? parsed.openingCash : defaults.openingCash,
+          cashAdjustments: Array.isArray(parsed.cashAdjustments) ? parsed.cashAdjustments : defaults.cashAdjustments,
+          emiPlans: Array.isArray(parsed.emiPlans) ? parsed.emiPlans : defaults.emiPlans,
+          staff: Array.isArray(parsed.staff) ? parsed.staff : defaults.staff,
+          trash: Array.isArray(parsed.trash) ? parsed.trash : [],
+        };
       } catch {
         // Keep the unreadable bytes instead of silently destroying them.
         await AsyncStorage.setItem(`${STORAGE_KEY}_corrupt`, raw);

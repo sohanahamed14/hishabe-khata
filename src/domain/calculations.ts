@@ -3,6 +3,7 @@
 import type {
   CashEntry,
   DashboardSummary,
+  EmiPlan,
   KhataSnapshot,
   Period,
   Product,
@@ -15,6 +16,36 @@ const DAY_MS = 86_400_000;
 
 export function isLowStock(product: Product): boolean {
   return product.stock <= product.lowStockThreshold;
+}
+
+export function getExpiryStatus(
+  product: Product,
+  now: Date = new Date()
+): 'none' | 'ok' | 'soon' | 'expired' {
+  if (!product.expiryDate?.trim()) return 'none';
+  const parsed = new Date(`${product.expiryDate.trim()}T00:00:00`);
+  if (Number.isNaN(parsed.getTime())) return 'none';
+
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const diffDays = (parsed.getTime() - startOfToday) / DAY_MS;
+  if (diffDays < 0) return 'expired';
+  if (diffDays <= 30) return 'soon';
+  return 'ok';
+}
+
+export function getEmiRemaining(plan: EmiPlan): number {
+  const paidInstallments = plan.payments.reduce((sum, p) => sum + p.amount, 0);
+  return Math.max(0, plan.totalAmount - plan.downPayment - paidInstallments);
+}
+
+export function getNextEmiDueDate(plan: EmiPlan): string | null {
+  if (getEmiRemaining(plan) <= 0) return null;
+  const start = new Date(plan.startDate);
+  if (Number.isNaN(start.getTime())) return null;
+  const next = new Date(
+    Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + plan.paidCount + 1, start.getUTCDate())
+  );
+  return next.toISOString().slice(0, 10);
 }
 
 export function inPeriod(iso: string, period: Period, now: Date = new Date()): boolean {
@@ -68,6 +99,35 @@ export function buildCashBook(snapshot: KhataSnapshot): CashEntry[] {
       createdAt: expense.createdAt,
     });
   }
+  for (const adj of snapshot.cashAdjustments) {
+    entries.push({
+      id: `adj_${adj.id}`,
+      label: adj.note || (adj.direction === 'in' ? 'Cash In' : 'Cash Out'),
+      direction: adj.direction,
+      amount: adj.amount,
+      createdAt: adj.createdAt,
+    });
+  }
+  for (const plan of snapshot.emiPlans) {
+    if (plan.downPayment > 0) {
+      entries.push({
+        id: `emi_down_${plan.id}`,
+        label: `EMI Down: ${plan.customerName}`,
+        direction: 'in',
+        amount: plan.downPayment,
+        createdAt: plan.startDate,
+      });
+    }
+    for (const p of plan.payments) {
+      entries.push({
+        id: `emi_pay_${p.id}`,
+        label: `EMI Installment: ${plan.customerName}`,
+        direction: 'in',
+        amount: p.amount,
+        createdAt: p.paidAt,
+      });
+    }
+  }
 
   return entries.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
@@ -80,7 +140,8 @@ export function computeDashboardSummary(
   const sales = snapshot.sales.filter((s) => !s.voided && inPeriod(s.createdAt, period, now));
   const purchases = snapshot.purchases.filter((p) => inPeriod(p.createdAt, period, now));
   const expenses = snapshot.expenses.filter((e) => inPeriod(e.createdAt, period, now));
-  const cash = buildCashBook(snapshot).filter((c) => inPeriod(c.createdAt, period, now));
+  const allCash = buildCashBook(snapshot);
+  const cash = allCash.filter((c) => inPeriod(c.createdAt, period, now));
 
   const totalSales = sales.reduce((sum, s) => sum + s.totalAmount, 0);
   const totalCogs = sales.reduce(
@@ -94,8 +155,17 @@ export function computeDashboardSummary(
   const cashIn = cash.filter((c) => c.direction === 'in').reduce((sum, c) => sum + c.amount, 0);
   const cashOut = cash.filter((c) => c.direction === 'out').reduce((sum, c) => sum + c.amount, 0);
 
+  const allTimeCashIn = allCash
+    .filter((c) => c.direction === 'in')
+    .reduce((sum, c) => sum + c.amount, 0);
+  const allTimeCashOut = allCash
+    .filter((c) => c.direction === 'out')
+    .reduce((sum, c) => sum + c.amount, 0);
+
   const sumDue = (type: 'customer' | 'supplier') =>
     snapshot.dues.filter((d) => d.type === type).reduce((sum, d) => sum + d.amount, 0);
+
+  const expiryStatuses = snapshot.products.map((p) => getExpiryStatus(p, now));
 
   return {
     totalSales,
@@ -111,6 +181,10 @@ export function computeDashboardSummary(
     supplierDue: sumDue('supplier'),
     lowStockCount: snapshot.products.filter(isLowStock).length,
     stockValue: snapshot.products.reduce((sum, p) => sum + p.costPrice * p.stock, 0),
+    expiringSoonCount: expiryStatuses.filter((s) => s === 'soon').length,
+    expiredCount: expiryStatuses.filter((s) => s === 'expired').length,
+    activeEmiRemaining: snapshot.emiPlans.reduce((sum, p) => sum + getEmiRemaining(p), 0),
+    drawerCash: snapshot.openingCash + allTimeCashIn - allTimeCashOut,
   };
 }
 
@@ -172,4 +246,48 @@ export function buildReceiptText(sale: Sale, shop: ShopProfile): string {
     'Thank you!',
   ];
   return lines.filter((line) => line !== '').join('\n');
+}
+
+export function buildReportText(
+  snapshot: KhataSnapshot,
+  period: Period,
+  now: Date = new Date()
+): string {
+  const s = computeDashboardSummary(snapshot, period, now);
+  const top = topProducts(snapshot, period, 5, now);
+  const periodLabels: Record<Period, string> = {
+    today: 'Today',
+    week: 'Last 7 Days',
+    month: 'Last 30 Days',
+    all: 'All Time',
+  };
+
+  const lines = [
+    `${snapshot.shop.shopName} — Business Statement (${periodLabels[period]})`,
+    `Generated: ${formatDate(now.toISOString())}`,
+    '==============================',
+    `Sales (${s.salesCount}): ${formatTaka(s.totalSales)}`,
+    `Purchases: ${formatTaka(s.totalPurchases)}`,
+    `Expenses: ${formatTaka(s.totalExpenses)}`,
+    `Gross Profit: ${formatTaka(s.grossProfit)}`,
+    `Net Profit: ${formatTaka(s.netProfit)}`,
+    '------------------------------',
+    `Cash In: ${formatTaka(s.cashIn)}`,
+    `Cash Out: ${formatTaka(s.cashOut)}`,
+    `Drawer Cash: ${formatTaka(s.drawerCash)}`,
+    '------------------------------',
+    `Stock Value (Cost): ${formatTaka(s.stockValue)}`,
+    `Customer Due (Receivable): ${formatTaka(s.customerDue)}`,
+    `Supplier Due (Payable): ${formatTaka(s.supplierDue)}`,
+    `Active EMI Remaining: ${formatTaka(s.activeEmiRemaining)}`,
+  ];
+
+  if (top.length > 0) {
+    lines.push('------------------------------', 'Top Selling Products:');
+    top.forEach((p, idx) => {
+      lines.push(`${idx + 1}. ${p.productName} (x${p.quantity}) — ${formatTaka(p.revenue)}`);
+    });
+  }
+
+  return lines.join('\n');
 }

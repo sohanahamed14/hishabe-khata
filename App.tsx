@@ -5,6 +5,7 @@ import { ActivityIndicator, Pressable, SafeAreaView, StyleSheet, Text, View } fr
 import { StatusBar } from 'expo-status-bar';
 import { createAuthUseCases } from './src/application/authUseCases';
 import { createKhataUseCases } from './src/application/useCases';
+import type { StaffRole } from './src/domain/types';
 import { AsyncStorageKhataRepository } from './src/infrastructure/asyncStorageRepo';
 import { AsyncPendingEmailStore } from './src/infrastructure/auth/asyncPendingEmailStore';
 import { FirebaseAuthGateway } from './src/infrastructure/auth/firebaseAuthGateway';
@@ -14,15 +15,20 @@ import { createSeedSnapshot } from './src/infrastructure/seed';
 import { copy, type Lang } from './src/presentation/i18n';
 import { AuthScreen } from './src/presentation/screens/AuthScreen';
 import { BuyScreen } from './src/presentation/screens/BuyScreen';
+import { CalculatorScreen } from './src/presentation/screens/CalculatorScreen';
+import { CashBoxScreen } from './src/presentation/screens/CashBoxScreen';
 import { ContactScreen } from './src/presentation/screens/ContactScreen';
 import { DueLedgerScreen } from './src/presentation/screens/DueLedgerScreen';
+import { EmiScreen } from './src/presentation/screens/EmiScreen';
 import { ExpenseScreen } from './src/presentation/screens/ExpenseScreen';
 import { HomeScreen, type ScreenKey } from './src/presentation/screens/HomeScreen';
 import { PosScreen } from './src/presentation/screens/PosScreen';
 import { ReportScreen } from './src/presentation/screens/ReportScreen';
 import { SalesHistoryScreen } from './src/presentation/screens/SalesHistoryScreen';
 import { SettingsScreen } from './src/presentation/screens/SettingsScreen';
+import { StaffScreen } from './src/presentation/screens/StaffScreen';
 import { StockScreen } from './src/presentation/screens/StockScreen';
+import { TrashScreen } from './src/presentation/screens/TrashScreen';
 import { useAuth } from './src/presentation/state/useAuth';
 import { useKhata } from './src/presentation/state/useKhata';
 import { colors } from './src/presentation/theme';
@@ -31,6 +37,7 @@ export default function App() {
   const [screen, setScreen] = useState<ScreenKey>('home');
   const [lang, setLang] = useState<Lang>('en');
   const [guestMode, setGuestMode] = useState(false);
+  const [activeRole, setActiveRole] = useState<StaffRole>('owner');
   const t = copy[lang];
 
   const authUseCases = useMemo(() => {
@@ -48,6 +55,7 @@ export default function App() {
   const auth = useAuth(authUseCases);
   const khata = useKhata(useCases);
   const { snapshot, todaySummary } = khata;
+  const isSalesOnly = activeRole === 'sales';
 
   if (auth.loading) {
     return (
@@ -87,13 +95,22 @@ export default function App() {
     { key: 'due', label: t.dueBook },
     { key: 'sell', label: t.sell, highlight: true },
     { key: 'stock', label: t.stock },
-    { key: 'report', label: t.report },
+    isSalesOnly
+      ? { key: 'calculator', label: t.calculator }
+      : { key: 'report', label: t.report },
   ];
 
   const handleSignOut = async () => {
     setGuestMode(false);
     setScreen('home');
     await auth.signOut();
+  };
+
+  const handleChangeRole = (nextRole: StaffRole) => {
+    setActiveRole(nextRole);
+    if (nextRole === 'sales' && (screen === 'report' || screen === 'settings' || screen === 'trash')) {
+      setScreen('home');
+    }
   };
 
   return (
@@ -124,9 +141,11 @@ export default function App() {
           >
             <Text style={styles.langText}>{lang === 'en' ? 'বাংলা' : 'EN'}</Text>
           </Pressable>
-          <Pressable style={styles.settingsPill} onPress={() => setScreen('settings')}>
-            <Text style={styles.settingsText}>{t.settings}</Text>
-          </Pressable>
+          {!isSalesOnly && (
+            <Pressable style={styles.settingsPill} onPress={() => setScreen('settings')}>
+              <Text style={styles.settingsText}>{t.settings}</Text>
+            </Pressable>
+          )}
         </View>
       </View>
 
@@ -143,7 +162,13 @@ export default function App() {
 
       <View style={styles.body}>
         {snapshot && todaySummary && screen === 'home' && (
-          <HomeScreen lang={lang} summary={todaySummary} sales={snapshot.sales} onNavigate={setScreen} />
+          <HomeScreen
+            lang={lang}
+            activeRole={activeRole}
+            summary={todaySummary}
+            sales={snapshot.sales}
+            onNavigate={setScreen}
+          />
         )}
         {snapshot && screen === 'sell' && (
           <PosScreen
@@ -173,14 +198,48 @@ export default function App() {
           <StockScreen
             products={snapshot.products}
             stockValue={todaySummary.stockValue}
+            activeRole={activeRole}
             onRestock={khata.restockProduct}
             onAddProduct={khata.addProduct}
             onUpdateProduct={khata.updateProduct}
             onDeleteProduct={khata.deleteProduct}
           />
         )}
+        {snapshot && todaySummary && screen === 'cashBox' && (
+          <CashBoxScreen
+            snapshot={snapshot}
+            summary={todaySummary}
+            onSetOpeningCash={khata.setOpeningCash}
+            onAddAdjustment={khata.addCashAdjustment}
+          />
+        )}
+        {snapshot && todaySummary && screen === 'emi' && (
+          <EmiScreen
+            plans={snapshot.emiPlans}
+            totalRemaining={todaySummary.activeEmiRemaining}
+            shopName={snapshot.shop.shopName}
+            onCreatePlan={khata.createEmiPlan}
+            onCollectInstallment={khata.payEmiInstallment}
+            onError={khata.showError}
+          />
+        )}
         {snapshot && screen === 'expense' && (
-          <ExpenseScreen expenses={snapshot.expenses} onAddExpense={khata.addExpense} />
+          <ExpenseScreen
+            expenses={snapshot.expenses}
+            onAddExpense={khata.addExpense}
+            onDeleteExpense={khata.deleteExpense}
+          />
+        )}
+        {snapshot && screen === 'staff' && (
+          <StaffScreen
+            staff={snapshot.staff}
+            activeRole={activeRole}
+            onChangeRole={handleChangeRole}
+            onAddStaff={khata.addStaff}
+            onToggleAttendance={khata.toggleStaffAttendance}
+            onPaySalary={khata.payStaffSalary}
+            onError={khata.showError}
+          />
         )}
         {snapshot && screen === 'contact' && (
           <ContactScreen
@@ -193,10 +252,19 @@ export default function App() {
         {snapshot && screen === 'history' && (
           <SalesHistoryScreen shop={snapshot.shop} sales={snapshot.sales} onVoid={khata.voidSale} />
         )}
-        {snapshot && screen === 'report' && <ReportScreen snapshot={snapshot} />}
-        {snapshot && screen === 'settings' && (
+        {snapshot && screen === 'report' && !isSalesOnly && <ReportScreen snapshot={snapshot} />}
+        {screen === 'calculator' && <CalculatorScreen />}
+        {snapshot && screen === 'trash' && !isSalesOnly && (
+          <TrashScreen
+            items={snapshot.trash}
+            onRestore={khata.restoreTrashItem}
+            onEmptyTrash={khata.emptyTrash}
+          />
+        )}
+        {snapshot && screen === 'settings' && !isSalesOnly && (
           <SettingsScreen
             shop={snapshot.shop}
+            trashCount={snapshot.trash.length}
             authUser={auth.user}
             authMode={auth.mode}
             onSignOut={handleSignOut}
@@ -204,6 +272,7 @@ export default function App() {
               setGuestMode(false);
               setScreen('home');
             }}
+            onOpenTrash={() => setScreen('trash')}
             onUpdateShop={khata.updateShop}
             onExportBackup={khata.exportBackup}
             onImportBackup={khata.importBackup}

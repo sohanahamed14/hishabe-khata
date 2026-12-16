@@ -18,7 +18,7 @@ interface CartLine {
   qty: number;
 }
 
-const METHODS: PaymentMethod[] = ['cash', 'bkash', 'nagad'];
+const METHODS: PaymentMethod[] = ['cash', 'bkash', 'nagad', 'card'];
 
 export function PosScreen({ shop, products, lastSale, onRecordSale, onDismissReceipt }: Props) {
   const [query, setQuery] = useState('');
@@ -30,7 +30,20 @@ export function PosScreen({ shop, products, lastSale, onRecordSale, onDismissRec
   const [customerPhone, setCustomerPhone] = useState('');
 
   const find = (id: string) => products.find((p) => p.id === id);
-  const visible = products.filter((p) => p.name.toLowerCase().includes(query.trim().toLowerCase()));
+  const needle = query.trim().toLowerCase();
+  const visible = products.filter(
+    (p) =>
+      p.name.toLowerCase().includes(needle) ||
+      p.sku.toLowerCase().includes(needle) ||
+      (p.barcode?.toLowerCase().includes(needle) ?? false)
+  );
+  const exactBarcodeMatch = needle
+    ? products.find(
+        (p) =>
+          p.stock > 0 &&
+          (p.barcode?.toLowerCase() === needle || p.sku.toLowerCase() === needle)
+      )
+    : undefined;
 
   const subtotal = cart.reduce((sum, l) => sum + (find(l.productId)?.sellPrice ?? 0) * l.qty, 0);
   const discountValue = Math.min(subtotal, Math.max(0, Number(discount) || 0));
@@ -104,10 +117,29 @@ export function PosScreen({ shop, products, lastSale, onRecordSale, onDismissRec
       <Text style={styles.sectionTitle}>Quick Sell (POS)</Text>
       <TextInput
         style={styles.input}
-        placeholder="Search product…"
+        placeholder="Search name, SKU, or scan barcode…"
         value={query}
         onChangeText={setQuery}
+        onSubmitEditing={() => {
+          if (exactBarcodeMatch) {
+            addToCart(exactBarcodeMatch);
+            setQuery('');
+          }
+        }}
       />
+      {exactBarcodeMatch && (
+        <Pressable
+          style={styles.barcodeQuickAdd}
+          onPress={() => {
+            addToCart(exactBarcodeMatch);
+            setQuery('');
+          }}
+        >
+          <Text style={styles.barcodeQuickText}>
+            Add "{exactBarcodeMatch.name}" by Barcode ({exactBarcodeMatch.barcode ?? exactBarcodeMatch.sku})
+          </Text>
+        </Pressable>
+      )}
       {visible.map((product) => {
         const out = product.stock <= 0;
         return (
@@ -119,7 +151,9 @@ export function PosScreen({ shop, products, lastSale, onRecordSale, onDismissRec
             <View style={styles.flex}>
               <Text style={styles.productName}>{product.name}</Text>
               <Text style={styles.productMeta}>
-                {product.category} • {out ? 'OUT OF STOCK' : `Stock: ${product.stock}`}
+                {product.category}
+                {product.barcode ? ` • #${product.barcode}` : ''} •{' '}
+                {out ? 'OUT OF STOCK' : `Stock: ${product.stock}`}
               </Text>
             </View>
             <Text style={styles.price}>{formatTaka(product.sellPrice)}</Text>
@@ -258,6 +292,14 @@ const styles = StyleSheet.create({
     paddingVertical: 9,
     backgroundColor: colors.surface,
   },
+  barcodeQuickAdd: {
+    backgroundColor: colors.brandYellow,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 8,
+    alignItems: 'center',
+  },
+  barcodeQuickText: { color: colors.ink, fontWeight: '900', fontSize: 12 },
   productCard: {
     backgroundColor: colors.surface,
     padding: 12,
