@@ -2,18 +2,18 @@
 
 Offline-first SME shop & ledger mobile app (**Android**, **iOS**, and **Web**) built with **Expo + TypeScript** using a 4-layer **Clean Architecture** (`domain` → `application` → `infrastructure` → `presentation`). Zero paid APIs required.
 
-## Features (v1.5.0)
-- **Quick Sell (POS) & Quick Tally:** Catalog multi-item cart, no-inventory Quick Tally instant sale, name/SKU/barcode quick-add, discount, optional VAT/Tax %, partial payment (auto-adds unpaid balance to Customer Due), `CASH`/`BKASH`/`NAGAD`/`CARD`, digital receipt sharing.
+## Features (v1.6.0)
+- **Quick Sell (POS) & Quick Tally:** Catalog multi-item cart, no-inventory Quick Tally instant sale, name/SKU/barcode quick-add, contact picker autocomplete, discount, optional VAT/Tax %, return-change helper, partial payment (auto-adds unpaid balance to Customer Due), `CASH`/`BKASH`/`NAGAD`/`CARD`, digital receipt sharing.
+- **Separate Wallets & Cash Box:** Physical **Cash Drawer** tracked separately from **bKash**, **Nagad**, and **Card/Bank** wallets across Sales, Purchases, Due Book, Expenses, EMI, and Staff Salary; wallet filter + live physical cash reconciliation (Exact / Surplus / Shortage).
+- **Due Book, Manual Baki & Party Ledger:** Customer receivables & supplier payables, `+ Add Baki` for manual/opening balances, wallet-tracked settlements, full per-party transaction history & shareable statements, direct **Call**, **SMS**, & **WhatsApp** reminders.
+- **Stock, Categories, Units & Smart Reorder:** Custom units (`pcs`, `kg`, `g`, `L`, `pack`, `box`, `bag`, `dozen`), editable categories & category filter, direct stock count editing, low-stock reorder lists with shareable PO & 1-tap **Restock All Low**, barcodes, expiry alerts, warranty months.
+- **Contacts, EMI & Staff CRUD:** Full inline edit & delete for Contacts (with ledger sync & due merging), EMI installment plans, and Staff members.
+- **Staff & Role Mode (RBAC):** Custom 4–8 digit Owner PIN, persistent Sales Staff mode (hides cost prices, purchases, profit, voiding, reports & settings), local-timezone attendance tracking, one-tap payroll logging.
 - **Daily Sales Goal & Shop Notes:** Daily revenue target progress bar on Home + checklist notes with urgent flags and due dates.
-- **Cash Box:** Opening cash float, manual Cash In / Cash Out entries, live physical drawer cash reconciliation (Exact / Surplus / Shortage).
-- **EMI / Installments:** Create installment plans with down payments, track paid vs remaining balance, next due date, collect installments, and Call/SMS/WhatsApp reminders.
-- **Due Book & Party Ledger:** Customer receivables & supplier payables, full per-party transaction history & shareable statements, direct **Call**, **SMS**, & **WhatsApp** reminders.
-- **Buy & Smart Stock Reorder:** Restocks inventory, tracks unpaid supplier balances, auto-generates low-stock reorder lists with shareable PO & 1-tap **Restock All Low**, barcodes, expiry alerts, warranty months.
-- **Staff & Role Mode (RBAC):** Owner vs Sales Staff mode (hides cost prices, profit, reports & settings behind Owner PIN), daily attendance tracking, one-tap payroll logging.
-- **Built-in Calculator:** Keypad calculator + Quick Change Helper (bill vs cash given).
-- **Expenses, Sales History & Recycle Bin:** Categorized expenses, void sales (restores stock & due), and soft-delete Trash with restore.
-- **Reports & CSV Export:** Filter by Today / 7 Days / 30 Days / All Time; net profit, cash flow, top products, shareable **Business Statement**, plus **Sales CSV** and **Stock CSV** export.
-- **Bilingual UI & Auth:** Switch **EN / বাংলা** anytime; Firebase Auth (Email/Password + Passwordless Email Link) with offline guest fallback.
+- **Built-in Calculator:** Shop percentage math (`500+10%`, `500-15%`, `500×10%`) + Quick Change Helper (bill vs cash given).
+- **Expenses, Sales History & Recycle Bin:** Categorized wallet-tracked expenses, void sales (owner-only, restores stock & due), and soft-delete Trash with restore.
+- **Reports & CSV Export:** Filter by Today / 7 Days / 30 Days / All Time; net profit (ex-VAT), cash flow, separate wallet balances, top products, shareable **Business Statement**, plus **Sales CSV** and **Stock CSV** export.
+- **Bilingual UI & Auth:** Persistent **EN / বাংলা** toggle; Firebase Auth (Email/Password + Passwordless Email Link) with per-user isolated offline storage and guest fallback.
 
 ## Run on Mobile (Expo Go)
 
