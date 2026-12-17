@@ -1,17 +1,24 @@
 import React, { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { AddNoteInput } from '../../application/useCases';
 import type { ShopNote } from '../../domain/types';
 import { colors } from '../theme';
 
 interface Props {
   notes: ShopNote[];
+  busy?: boolean;
   onAddNote: (input: AddNoteInput) => Promise<boolean>;
   onToggleNote: (noteId: string) => Promise<boolean>;
   onDeleteNote: (noteId: string) => Promise<boolean>;
 }
 
-export function NotesScreen({ notes, onAddNote, onToggleNote, onDeleteNote }: Props) {
+export function NotesScreen({
+  notes,
+  busy = false,
+  onAddNote,
+  onToggleNote,
+  onDeleteNote,
+}: Props) {
   const [text, setText] = useState('');
   const [dueDate, setDueDate] = useState('');
   const [urgent, setUrgent] = useState(false);
@@ -25,6 +32,13 @@ export function NotesScreen({ notes, onAddNote, onToggleNote, onDeleteNote }: Pr
     }
   };
 
+  const confirmDelete = (note: ShopNote) => {
+    Alert.alert('Delete Note?', note.text, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Delete', style: 'destructive', onPress: () => void onDeleteNote(note.id) },
+    ]);
+  };
+
   const pending = notes.filter((n) => !n.done);
   const completed = notes.filter((n) => n.done);
 
@@ -35,6 +49,7 @@ export function NotesScreen({ notes, onAddNote, onToggleNote, onDeleteNote }: Pr
         <TextInput
           style={styles.input}
           placeholder="Write a task or reminder…"
+          placeholderTextColor={colors.muted}
           value={text}
           onChangeText={setText}
         />
@@ -42,6 +57,7 @@ export function NotesScreen({ notes, onAddNote, onToggleNote, onDeleteNote }: Pr
           <TextInput
             style={[styles.input, styles.flex]}
             placeholder="Due Date YYYY-MM-DD (opt)"
+            placeholderTextColor={colors.muted}
             value={dueDate}
             onChangeText={setDueDate}
           />
@@ -54,8 +70,12 @@ export function NotesScreen({ notes, onAddNote, onToggleNote, onDeleteNote }: Pr
             </Text>
           </Pressable>
         </View>
-        <Pressable style={styles.btn} onPress={() => void handleAdd()}>
-          <Text style={styles.btnText}>+ Add Note</Text>
+        <Pressable
+          style={[styles.btn, busy && styles.disabled]}
+          disabled={busy}
+          onPress={() => void handleAdd()}
+        >
+          <Text style={styles.btnText}>{busy ? 'Saving…' : '+ Add Note'}</Text>
         </Pressable>
       </View>
 
@@ -70,7 +90,7 @@ export function NotesScreen({ notes, onAddNote, onToggleNote, onDeleteNote }: Pr
           key={note.id}
           note={note}
           onToggle={() => void onToggleNote(note.id)}
-          onDelete={() => void onDeleteNote(note.id)}
+          onDelete={() => confirmDelete(note)}
         />
       ))}
 
@@ -82,7 +102,7 @@ export function NotesScreen({ notes, onAddNote, onToggleNote, onDeleteNote }: Pr
               key={note.id}
               note={note}
               onToggle={() => void onToggleNote(note.id)}
-              onDelete={() => void onDeleteNote(note.id)}
+              onDelete={() => confirmDelete(note)}
             />
           ))}
         </>
@@ -131,7 +151,15 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', gap: 8 },
   card: { backgroundColor: colors.surface, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: colors.border, gap: 8 },
   cardTitle: { fontSize: 14, fontWeight: '800', color: colors.ink },
-  input: { borderWidth: 1, borderColor: colors.border, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, backgroundColor: colors.bg },
+  input: {
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    backgroundColor: colors.bg,
+    color: colors.ink,
+  },
   priorityBtn: { paddingHorizontal: 14, borderRadius: 8, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.bg, justifyContent: 'center' },
   priorityUrgent: { backgroundColor: colors.dangerSoft, borderColor: colors.danger },
   priorityText: { fontSize: 12, fontWeight: '800', color: colors.muted },
@@ -155,4 +183,5 @@ const styles = StyleSheet.create({
   dueText: { fontSize: 11, color: colors.muted },
   delBtn: { backgroundColor: colors.dangerSoft, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 },
   delText: { color: colors.danger, fontSize: 11, fontWeight: '800' },
+  disabled: { opacity: 0.45 },
 });

@@ -7,15 +7,34 @@ import type {
   EmiPlan,
   KhataSnapshot,
   PartyLedgerEntry,
+  PaymentMethod,
   Period,
   Product,
   ReorderItem,
   Sale,
   ShopProfile,
   TopProduct,
+  WalletBalances,
 } from './types';
 
 const DAY_MS = 86_400_000;
+const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+export function toLocalDateKey(date: Date = new Date()): string {
+  if (Number.isNaN(date.getTime())) return '';
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function isValidDateKey(value: string): boolean {
+  const trimmed = value.trim();
+  if (!DATE_KEY_RE.test(trimmed)) return false;
+  const [y, m, d] = trimmed.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
 
 export function isLowStock(product: Product): boolean {
   return product.stock <= product.lowStockThreshold;
@@ -25,8 +44,9 @@ export function getExpiryStatus(
   product: Product,
   now: Date = new Date()
 ): 'none' | 'ok' | 'soon' | 'expired' {
-  if (!product.expiryDate?.trim()) return 'none';
-  const parsed = new Date(`${product.expiryDate.trim()}T00:00:00`);
+  const raw = product.expiryDate?.trim();
+  if (!raw || !isValidDateKey(raw)) return 'none';
+  const parsed = new Date(`${raw}T00:00:00`);
   if (Number.isNaN(parsed.getTime())) return 'none';
 
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
@@ -45,18 +65,27 @@ export function getNextEmiDueDate(plan: EmiPlan): string | null {
   if (getEmiRemaining(plan) <= 0) return null;
   const start = new Date(plan.startDate);
   if (Number.isNaN(start.getTime())) return null;
-  const next = new Date(
-    Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + plan.paidCount + 1, start.getUTCDate())
-  );
+  const targetMonthIndex = start.getUTCMonth() + plan.paidCount + 1;
+  const targetYear = start.getUTCFullYear() + Math.floor(targetMonthIndex / 12);
+  const targetMonth = ((targetMonthIndex % 12) + 12) % 12;
+  const lastDay = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate();
+  const day = Math.min(start.getUTCDate(), lastDay);
+  const next = new Date(Date.UTC(targetYear, targetMonth, day));
   return next.toISOString().slice(0, 10);
 }
 
 export function inPeriod(iso: string, period: Period, now: Date = new Date()): boolean {
   if (period === 'all') return true;
   const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return false;
   if (period === 'today') return at.toDateString() === now.toDateString();
   const days = period === 'week' ? 7 : 30;
-  return now.getTime() - at.getTime() <= days * DAY_MS;
+  const diff = now.getTime() - at.getTime();
+  return diff >= 0 && diff <= days * DAY_MS;
+}
+
+function methodOf(m?: PaymentMethod): PaymentMethod {
+  return m === 'bkash' || m === 'nagad' || m === 'card' ? m : 'cash';
 }
 
 // Cash book is DERIVED from existing records — no extra state to keep in sync.
@@ -65,21 +94,25 @@ export function buildCashBook(snapshot: KhataSnapshot): CashEntry[] {
 
   for (const sale of snapshot.sales) {
     if (sale.voided || sale.paidAmount <= 0) continue;
+    const pm = methodOf(sale.paymentMethod);
     entries.push({
       id: `sale_${sale.id}`,
-      label: `Sale (${sale.paymentMethod.toUpperCase()})`,
+      label: `Sale (${pm.toUpperCase()})`,
       direction: 'in',
       amount: sale.paidAmount,
+      paymentMethod: pm,
       createdAt: sale.createdAt,
     });
   }
   for (const pay of snapshot.duePayments) {
     const isCustomer = pay.type === 'customer';
+    const pm = methodOf(pay.paymentMethod);
     entries.push({
       id: `due_${pay.id}`,
       label: isCustomer ? `Due collected: ${pay.partyName}` : `Paid supplier: ${pay.partyName}`,
       direction: isCustomer ? 'in' : 'out',
       amount: pay.amount,
+      paymentMethod: pm,
       createdAt: pay.createdAt,
     });
   }
@@ -90,6 +123,7 @@ export function buildCashBook(snapshot: KhataSnapshot): CashEntry[] {
       label: `Purchase: ${purchase.productName}`,
       direction: 'out',
       amount: purchase.paidAmount,
+      paymentMethod: methodOf(purchase.paymentMethod),
       createdAt: purchase.createdAt,
     });
   }
@@ -99,6 +133,7 @@ export function buildCashBook(snapshot: KhataSnapshot): CashEntry[] {
       label: `Expense: ${expense.title}`,
       direction: 'out',
       amount: expense.amount,
+      paymentMethod: methodOf(expense.paymentMethod),
       createdAt: expense.createdAt,
     });
   }
@@ -108,6 +143,7 @@ export function buildCashBook(snapshot: KhataSnapshot): CashEntry[] {
       label: adj.note || (adj.direction === 'in' ? 'Cash In' : 'Cash Out'),
       direction: adj.direction,
       amount: adj.amount,
+      paymentMethod: methodOf(adj.paymentMethod),
       createdAt: adj.createdAt,
     });
   }
@@ -118,6 +154,7 @@ export function buildCashBook(snapshot: KhataSnapshot): CashEntry[] {
         label: `EMI Down: ${plan.customerName}`,
         direction: 'in',
         amount: plan.downPayment,
+        paymentMethod: methodOf(plan.downPaymentMethod),
         createdAt: plan.startDate,
       });
     }
@@ -127,12 +164,27 @@ export function buildCashBook(snapshot: KhataSnapshot): CashEntry[] {
         label: `EMI Installment: ${plan.customerName}`,
         direction: 'in',
         amount: p.amount,
+        paymentMethod: methodOf(p.paymentMethod),
         createdAt: p.paidAt,
       });
     }
   }
 
   return entries.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+export function computeWalletBalances(snapshot: KhataSnapshot): WalletBalances {
+  const balances: WalletBalances = {
+    cash: snapshot.openingCash,
+    bkash: 0,
+    nagad: 0,
+    card: 0,
+  };
+  for (const entry of buildCashBook(snapshot)) {
+    const sign = entry.direction === 'in' ? 1 : -1;
+    balances[entry.paymentMethod] += sign * entry.amount;
+  }
+  return balances;
 }
 
 export function computeDashboardSummary(
@@ -147,23 +199,29 @@ export function computeDashboardSummary(
   const cash = allCash.filter((c) => inPeriod(c.createdAt, period, now));
 
   const totalSales = sales.reduce((sum, s) => sum + s.totalAmount, 0);
+  const netSalesExTax = sales.reduce((sum, s) => sum + (s.totalAmount - (s.taxAmount ?? 0)), 0);
   const totalCogs = sales.reduce(
     (sum, s) => sum + s.items.reduce((inner, i) => inner + i.unitCost * i.quantity, 0),
     0
   );
   const totalPurchases = purchases.reduce((sum, p) => sum + p.totalCost, 0);
   const totalExpenses = expenses.reduce((sum, e) => sum + e.amount, 0);
-  const grossProfit = totalSales - totalCogs;
+  const grossProfit = netSalesExTax - totalCogs;
 
   const cashIn = cash.filter((c) => c.direction === 'in').reduce((sum, c) => sum + c.amount, 0);
   const cashOut = cash.filter((c) => c.direction === 'out').reduce((sum, c) => sum + c.amount, 0);
 
-  const allTimeCashIn = allCash
-    .filter((c) => c.direction === 'in')
-    .reduce((sum, c) => sum + c.amount, 0);
-  const allTimeCashOut = allCash
-    .filter((c) => c.direction === 'out')
-    .reduce((sum, c) => sum + c.amount, 0);
+  const walletBalances: WalletBalances = {
+    cash: snapshot.openingCash,
+    bkash: 0,
+    nagad: 0,
+    card: 0,
+  };
+  for (const c of allCash) {
+    walletBalances[c.paymentMethod] += c.direction === 'in' ? c.amount : -c.amount;
+  }
+  const totalLiquidBalance =
+    walletBalances.cash + walletBalances.bkash + walletBalances.nagad + walletBalances.card;
 
   const sumDue = (type: 'customer' | 'supplier') =>
     snapshot.dues.filter((d) => d.type === type).reduce((sum, d) => sum + d.amount, 0);
@@ -187,7 +245,9 @@ export function computeDashboardSummary(
     expiringSoonCount: expiryStatuses.filter((s) => s === 'soon').length,
     expiredCount: expiryStatuses.filter((s) => s === 'expired').length,
     activeEmiRemaining: snapshot.emiPlans.reduce((sum, p) => sum + getEmiRemaining(p), 0),
-    drawerCash: snapshot.openingCash + allTimeCashIn - allTimeCashOut,
+    drawerCash: walletBalances.cash,
+    walletBalances,
+    totalLiquidBalance,
     pendingNotesCount: snapshot.notes.filter((n) => !n.done).length,
     urgentNotesCount: snapshot.notes.filter((n) => !n.done && n.urgent).length,
   };
@@ -224,12 +284,16 @@ export function describeSale(sale: Sale): string {
 }
 
 export function formatTaka(amount: number): string {
-  const sign = amount < 0 ? '-' : '';
-  return `${sign}৳${Math.abs(amount).toLocaleString('en-BD')}`;
+  const safe = Number.isFinite(amount) ? Math.round(amount * 100) / 100 : 0;
+  const normalized = Object.is(safe, -0) ? 0 : safe;
+  const sign = normalized < 0 ? '-' : '';
+  return `${sign}৳${Math.abs(normalized).toLocaleString('en-BD', { maximumFractionDigits: 2 })}`;
 }
 
 export function formatDate(iso: string): string {
-  return new Date(iso).toDateString().slice(4, 10);
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return '';
+  return dt.toDateString().slice(4, 10);
 }
 
 export function buildReceiptText(sale: Sale, shop: ShopProfile): string {
@@ -239,7 +303,8 @@ export function buildReceiptText(sale: Sale, shop: ShopProfile): string {
     `Invoice: ${sale.id.slice(-6).toUpperCase()}  Date: ${formatDate(sale.createdAt)}`,
     '--------------------------',
     ...sale.items.map(
-      (i) => `${i.productName}\n  ${i.quantity} x ${formatTaka(i.unitPrice)} = ${formatTaka(i.quantity * i.unitPrice)}`
+      (i) =>
+        `${i.productName}\n  ${i.quantity}${i.unit ? ` ${i.unit}` : ''} x ${formatTaka(i.unitPrice)} = ${formatTaka(i.quantity * i.unitPrice)}`
     ),
     '--------------------------',
     `Subtotal: ${formatTaka(sale.subtotal)}`,
@@ -283,6 +348,8 @@ export function buildReportText(
     `Cash In: ${formatTaka(s.cashIn)}`,
     `Cash Out: ${formatTaka(s.cashOut)}`,
     `Drawer Cash: ${formatTaka(s.drawerCash)}`,
+    `bKash: ${formatTaka(s.walletBalances.bkash)} | Nagad: ${formatTaka(s.walletBalances.nagad)} | Card: ${formatTaka(s.walletBalances.card)}`,
+    `Total Liquid Balance: ${formatTaka(s.totalLiquidBalance)}`,
     '------------------------------',
     `Stock Value (Cost): ${formatTaka(s.stockValue)}`,
     `Customer Due (Receivable): ${formatTaka(s.customerDue)}`,
@@ -332,6 +399,17 @@ export function buildPartyLedger(
     }
   }
 
+  for (const md of snapshot.manualDues ?? []) {
+    if (md.type !== type || md.partyName.trim().toLowerCase() !== needle) continue;
+    entries.push({
+      id: `md_${md.id}`,
+      date: md.createdAt,
+      label: md.note ? `Baki: ${md.note}` : 'Opening / Manual Baki',
+      debit: type === 'customer' ? md.amount : 0,
+      credit: type === 'customer' ? 0 : md.amount,
+    });
+  }
+
   for (const pay of snapshot.duePayments) {
     if (pay.type !== type || pay.partyName.trim().toLowerCase() !== needle) continue;
     entries.push({
@@ -363,10 +441,12 @@ export function buildPartyStatementText(
     `Current Balance: ${formatTaka(currentDue)}`,
     '--------------------------',
     ...entries.slice(0, 15).map((e) => {
+      const bill = type === 'customer' ? e.debit : e.credit;
+      const paid = type === 'customer' ? e.credit : e.debit;
       const parts = [
         `${formatDate(e.date)} • ${e.label}`,
-        e.debit > 0 ? `Bill/Out: ${formatTaka(e.debit)}` : '',
-        e.credit > 0 ? `Paid/In: ${formatTaka(e.credit)}` : '',
+        bill > 0 ? `Bill: ${formatTaka(bill)}` : '',
+        paid > 0 ? `Paid: ${formatTaka(paid)}` : '',
       ].filter(Boolean);
       return parts.join(' | ');
     }),
@@ -414,7 +494,11 @@ export function buildReorderText(items: ReorderItem[], shopName: string): string
 }
 
 function csvEscape(val: string | number | undefined): string {
-  const s = val === undefined ? '' : String(val);
+  if (val === undefined) return '';
+  let s = String(val);
+  if (typeof val === 'string' && /^[=+\-@\t\r]/.test(s)) {
+    s = `'${s}`;
+  }
   if (/[",\n\r]/.test(s)) {
     return `"${s.replace(/"/g, '""')}"`;
   }
@@ -425,7 +509,7 @@ export function buildSalesCsv(snapshot: KhataSnapshot): string {
   const header = 'Date,Invoice,Items,Subtotal,Discount,Tax,Total,Paid,Due,Method,Customer,Status';
   const rows = snapshot.sales.map((s) =>
     [
-      s.createdAt.slice(0, 10),
+      toLocalDateKey(new Date(s.createdAt)),
       s.id.slice(-6).toUpperCase(),
       s.items.map((i) => `${i.productName} x${i.quantity}`).join('; '),
       s.subtotal,
@@ -445,13 +529,14 @@ export function buildSalesCsv(snapshot: KhataSnapshot): string {
 }
 
 export function buildStockCsv(snapshot: KhataSnapshot): string {
-  const header = 'SKU,Barcode,Name,Category,Cost,Sell,Stock,LowStockAt,Expiry,WarrantyMonths';
+  const header = 'SKU,Barcode,Name,Category,Unit,Cost,Sell,Stock,LowStockAt,Expiry,WarrantyMonths';
   const rows = snapshot.products.map((p) =>
     [
       p.sku,
       p.barcode ?? '',
       p.name,
       p.category,
+      p.unit ?? 'pcs',
       p.costPrice,
       p.sellPrice,
       p.stock,

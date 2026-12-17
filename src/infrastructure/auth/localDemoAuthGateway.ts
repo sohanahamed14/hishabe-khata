@@ -21,6 +21,7 @@ export class LocalDemoAuthGateway implements AuthGateway {
   readonly mode = 'local-demo' as const;
   private listeners = new Set<(user: AuthUser | null) => void>();
   private state: DemoAuthState | null = null;
+  private loadPromise: Promise<DemoAuthState> | null = null;
 
   onAuthStateChanged(listener: (user: AuthUser | null) => void): () => void {
     this.listeners.add(listener);
@@ -39,7 +40,7 @@ export class LocalDemoAuthGateway implements AuthGateway {
     if (state.accounts[email]) {
       throw new Error('An account with this email already exists.');
     }
-    const uid = `demo_${Date.now()}`;
+    const uid = `demo_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     state.accounts[email] = { uid, password };
     return this.setSession(state, { uid, email });
   }
@@ -92,7 +93,7 @@ export class LocalDemoAuthGateway implements AuthGateway {
     delete state.linkCodes[code];
 
     const existing = state.accounts[email];
-    const uid = existing?.uid ?? `demo_${Date.now()}`;
+    const uid = existing?.uid ?? `demo_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     if (!existing) {
       state.accounts[email] = { uid };
     }
@@ -121,17 +122,37 @@ export class LocalDemoAuthGateway implements AuthGateway {
 
   private async ensureLoaded(): Promise<DemoAuthState> {
     if (this.state) return this.state;
-    const raw = await AsyncStorage.getItem(DEMO_AUTH_KEY);
-    if (raw) {
-      try {
-        this.state = JSON.parse(raw) as DemoAuthState;
-        return this.state;
-      } catch {
-        // Ignore corrupt demo state and reset cleanly.
+    if (this.loadPromise) return this.loadPromise;
+    this.loadPromise = (async () => {
+      const raw = await AsyncStorage.getItem(DEMO_AUTH_KEY);
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw) as Partial<DemoAuthState> | null;
+          if (parsed && typeof parsed === 'object') {
+            this.state = {
+              accounts:
+                parsed.accounts && typeof parsed.accounts === 'object' ? parsed.accounts : {},
+              linkCodes:
+                parsed.linkCodes && typeof parsed.linkCodes === 'object' ? parsed.linkCodes : {},
+              currentUser:
+                parsed.currentUser && typeof parsed.currentUser.uid === 'string'
+                  ? parsed.currentUser
+                  : null,
+            };
+            return this.state;
+          }
+        } catch {
+          // Ignore corrupt demo state and reset cleanly.
+        }
       }
+      this.state = { accounts: {}, linkCodes: {}, currentUser: null };
+      return this.state;
+    })();
+    try {
+      return await this.loadPromise;
+    } finally {
+      this.loadPromise = null;
     }
-    this.state = { accounts: {}, linkCodes: {}, currentUser: null };
-    return this.state;
   }
 
   private async persist(state: DemoAuthState): Promise<void> {

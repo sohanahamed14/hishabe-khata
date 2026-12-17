@@ -18,18 +18,57 @@ export class AsyncStorageKhataRepository implements KhataRepository {
     const raw = await AsyncStorage.getItem(this.storageKey);
     if (raw) {
       try {
-        const parsed = JSON.parse(raw) as Partial<KhataSnapshot>;
+        const parsed = JSON.parse(raw) as unknown;
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          throw new Error('Corrupt snapshot root');
+        }
+        const p = parsed as Partial<KhataSnapshot>;
         const defaults = this.createInitial();
+        const rawShop: Partial<KhataSnapshot['shop']> =
+          p.shop && typeof p.shop === 'object' && !Array.isArray(p.shop) ? p.shop : {};
         return {
-          ...defaults,
-          ...parsed,
-          shop: { ...defaults.shop, ...(parsed.shop ?? {}) },
-          openingCash: typeof parsed.openingCash === 'number' ? parsed.openingCash : defaults.openingCash,
-          cashAdjustments: Array.isArray(parsed.cashAdjustments) ? parsed.cashAdjustments : defaults.cashAdjustments,
-          emiPlans: Array.isArray(parsed.emiPlans) ? parsed.emiPlans : defaults.emiPlans,
-          staff: Array.isArray(parsed.staff) ? parsed.staff : defaults.staff,
-          trash: Array.isArray(parsed.trash) ? parsed.trash : [],
-          notes: Array.isArray(parsed.notes) ? parsed.notes : defaults.notes,
+          shop: {
+            ...defaults.shop,
+            shopName:
+              typeof rawShop.shopName === 'string' && rawShop.shopName.trim()
+                ? rawShop.shopName
+                : defaults.shop.shopName,
+            ownerName:
+              typeof rawShop.ownerName === 'string' ? rawShop.ownerName : defaults.shop.ownerName,
+            phone: typeof rawShop.phone === 'string' ? rawShop.phone : defaults.shop.phone,
+            businessType:
+              typeof rawShop.businessType === 'string'
+                ? rawShop.businessType
+                : defaults.shop.businessType,
+            dailySalesTarget:
+              typeof rawShop.dailySalesTarget === 'number' &&
+              Number.isFinite(rawShop.dailySalesTarget) &&
+              rawShop.dailySalesTarget >= 0
+                ? rawShop.dailySalesTarget
+                : defaults.shop.dailySalesTarget,
+            ownerPin: typeof rawShop.ownerPin === 'string' ? rawShop.ownerPin : undefined,
+          },
+          products: Array.isArray(p.products) ? p.products : defaults.products,
+          sales: Array.isArray(p.sales) ? p.sales : defaults.sales,
+          purchases: Array.isArray(p.purchases) ? p.purchases : defaults.purchases,
+          dues: Array.isArray(p.dues) ? p.dues : defaults.dues,
+          manualDues: Array.isArray(p.manualDues) ? p.manualDues : defaults.manualDues ?? [],
+          duePayments: Array.isArray(p.duePayments) ? p.duePayments : defaults.duePayments,
+          expenses: Array.isArray(p.expenses) ? p.expenses : defaults.expenses,
+          contacts: Array.isArray(p.contacts) ? p.contacts : defaults.contacts,
+          openingCash:
+            typeof p.openingCash === 'number' &&
+            Number.isFinite(p.openingCash) &&
+            p.openingCash >= 0
+              ? p.openingCash
+              : defaults.openingCash,
+          cashAdjustments: Array.isArray(p.cashAdjustments)
+            ? p.cashAdjustments
+            : defaults.cashAdjustments,
+          emiPlans: Array.isArray(p.emiPlans) ? p.emiPlans : defaults.emiPlans,
+          staff: Array.isArray(p.staff) ? p.staff : defaults.staff,
+          trash: Array.isArray(p.trash) ? p.trash : [],
+          notes: Array.isArray(p.notes) ? p.notes : defaults.notes,
         };
       } catch {
         // Keep the unreadable bytes instead of silently destroying them.

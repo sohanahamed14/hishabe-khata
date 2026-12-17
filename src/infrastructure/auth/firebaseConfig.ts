@@ -35,22 +35,29 @@ export function getDefaultEmailLinkUrl(): string {
   return 'hishabekhata://auth/email-link';
 }
 
+let cachedAuth: Auth | null = null;
+
 export function getFirebaseAuth(): Auth {
+  if (cachedAuth) return cachedAuth;
   const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
   if (Platform.OS === 'web') {
-    return FirebaseAuth.getAuth(app);
+    cachedAuth = FirebaseAuth.getAuth(app);
+    return cachedAuth;
   }
 
   const rnAuth = FirebaseAuth as RnAuthExports;
   if (typeof rnAuth.getReactNativePersistence === 'function') {
     try {
-      return FirebaseAuth.initializeAuth(app, {
+      cachedAuth = FirebaseAuth.initializeAuth(app, {
         persistence: rnAuth.getReactNativePersistence(AsyncStorage),
       });
+      return cachedAuth;
     } catch {
-      return FirebaseAuth.getAuth(app);
+      cachedAuth = FirebaseAuth.getAuth(app);
+      return cachedAuth;
     }
   }
 
-  return FirebaseAuth.getAuth(app);
+  cachedAuth = FirebaseAuth.getAuth(app);
+  return cachedAuth;
 }

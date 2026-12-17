@@ -6,8 +6,15 @@ function isoDaysAgo(days: number): string {
   return new Date(Date.now() - days * 86_400_000).toISOString();
 }
 
+function localDateKey(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 function dateDaysFromNow(days: number): string {
-  return new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+  return localDateKey(new Date(Date.now() + days * 86_400_000));
 }
 
 export function createEmptySnapshot(ownerEmail?: string | null): KhataSnapshot {
@@ -24,6 +31,7 @@ export function createEmptySnapshot(ownerEmail?: string | null): KhataSnapshot {
     sales: [],
     purchases: [],
     dues: [],
+    manualDues: [],
     duePayments: [],
     expenses: [],
     contacts: [],
@@ -37,7 +45,7 @@ export function createEmptySnapshot(ownerEmail?: string | null): KhataSnapshot {
 }
 
 export function createSeedSnapshot(): KhataSnapshot {
-  const todayKey = new Date().toISOString().slice(0, 10);
+  const todayKey = localDateKey(new Date());
   return {
     shop: {
       shopName: 'Hishabe Khata',
@@ -47,11 +55,11 @@ export function createSeedSnapshot(): KhataSnapshot {
       dailySalesTarget: 5000,
     },
     products: [
-      { id: 'p1', name: 'Miniket Rice (5kg)', sku: 'RICE-5K', barcode: '8901001', category: 'Grocery', costPrice: 340, sellPrice: 380, stock: 14, lowStockThreshold: 5 },
-      { id: 'p2', name: 'Rupchanda Oil (1L)', sku: 'OIL-1L', barcode: '8901002', category: 'Grocery', costPrice: 155, sellPrice: 175, stock: 4, lowStockThreshold: 5, expiryDate: dateDaysFromNow(12) },
-      { id: 'p3', name: 'Fresh Sugar (1kg)', sku: 'SGR-1K', barcode: '8901003', category: 'Grocery', costPrice: 118, sellPrice: 135, stock: 22, lowStockThreshold: 6 },
-      { id: 'p4', name: 'Ispahani Tea (400g)', sku: 'TEA-400', barcode: '8901004', category: 'Beverage', costPrice: 190, sellPrice: 220, stock: 3, lowStockThreshold: 5, warrantyMonths: 12 },
-      { id: 'p5', name: 'Lux Soap Pack', sku: 'SOAP-01', barcode: '8901005', category: 'Personal Care', costPrice: 48, sellPrice: 60, stock: 18, lowStockThreshold: 5 },
+      { id: 'p1', name: 'Miniket Rice (5kg)', sku: 'RICE-5K', barcode: '8901001', category: 'Grocery', unit: 'bag', costPrice: 340, sellPrice: 380, stock: 14, lowStockThreshold: 5 },
+      { id: 'p2', name: 'Rupchanda Oil (1L)', sku: 'OIL-1L', barcode: '8901002', category: 'Grocery', unit: 'L', costPrice: 155, sellPrice: 175, stock: 4, lowStockThreshold: 5, expiryDate: dateDaysFromNow(12) },
+      { id: 'p3', name: 'Fresh Sugar (1kg)', sku: 'SGR-1K', barcode: '8901003', category: 'Grocery', unit: 'kg', costPrice: 118, sellPrice: 135, stock: 22, lowStockThreshold: 6 },
+      { id: 'p4', name: 'Ispahani Tea (400g)', sku: 'TEA-400', barcode: '8901004', category: 'Beverage', unit: 'pack', costPrice: 190, sellPrice: 220, stock: 3, lowStockThreshold: 5, warrantyMonths: 12 },
+      { id: 'p5', name: 'Lux Soap Pack', sku: 'SOAP-01', barcode: '8901005', category: 'Personal Care', unit: 'pcs', costPrice: 48, sellPrice: 60, stock: 18, lowStockThreshold: 5 },
     ],
     sales: [
       {
@@ -85,6 +93,7 @@ export function createSeedSnapshot(): KhataSnapshot {
       { id: 'due_2', partyName: 'Karim Mia', phone: '01819-556677', type: 'customer', amount: 320, updatedAt: isoDaysAgo(1) },
       { id: 'due_3', partyName: 'Dhaka Rice Mill', phone: '01911-887766', type: 'supplier', amount: 500, updatedAt: isoDaysAgo(7) },
     ],
+    manualDues: [],
     duePayments: [
       { id: 'dp_seed_1', dueId: 'due_2', partyName: 'Karim Mia', type: 'customer', amount: 200, createdAt: isoDaysAgo(1) },
     ],

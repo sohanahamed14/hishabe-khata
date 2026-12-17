@@ -1,9 +1,11 @@
 // LAYER 4: PRESENTATION (STATE ADAPTER) — Connects React UI to Application Use Cases.
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AppState } from 'react-native';
 import type {
   AddContactInput,
   AddExpenseInput,
+  AddManualDueInput,
   AddNoteInput,
   AddProductInput,
   AddStaffInput,
@@ -15,17 +17,37 @@ import type {
   RecordPurchaseInput,
   RecordSaleInput,
   RestockInput,
+  UpdateContactInput,
+  UpdateEmiInput,
   UpdateProductInput,
   UpdateShopInput,
+  UpdateStaffInput,
 } from '../../application/useCases';
-import { computeDashboardSummary } from '../../domain/calculations';
-import type { KhataSnapshot, Sale } from '../../domain/types';
+import { computeDashboardSummary, toLocalDateKey } from '../../domain/calculations';
+import type { KhataSnapshot, PaymentMethod, Sale } from '../../domain/types';
 
-export function useKhata(useCases: KhataUseCases) {
+export function useKhata(useCases: KhataUseCases, enabled = true) {
   const [snapshot, setSnapshot] = useState<KhataSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [lastSale, setLastSale] = useState<Sale | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [dayKey, setDayKey] = useState(() => toLocalDateKey());
+
+  const activeUseCasesRef = useRef(useCases);
+  activeUseCasesRef.current = useCases;
+  const busyRef = useRef(false);
+
+  // Refresh "today" metrics automatically if the app stays open past midnight.
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        const nextDay = toLocalDateKey();
+        setDayKey((prev) => (prev === nextDay ? prev : nextDay));
+      }
+    });
+    return () => sub.remove();
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -33,6 +55,11 @@ export function useKhata(useCases: KhataUseCases) {
     setLastSale(null);
     setError(null);
     setNotice(null);
+    if (!enabled) {
+      return () => {
+        cancelled = true;
+      };
+    }
     useCases
       .getSnapshot()
       .then((next) => {
@@ -44,7 +71,7 @@ export function useKhata(useCases: KhataUseCases) {
     return () => {
       cancelled = true;
     };
-  }, [useCases]);
+  }, [useCases, enabled]);
 
   const runAction = useCallback(
     async (
@@ -52,16 +79,26 @@ export function useKhata(useCases: KhataUseCases) {
       successMsg?: string,
       onSuccess?: (next: KhataSnapshot) => void
     ) => {
+      if (busyRef.current) return false;
+      busyRef.current = true;
+      setBusy(true);
       setError(null);
+      const currentUseCases = activeUseCasesRef.current;
       try {
         const next = await action();
+        if (activeUseCasesRef.current !== currentUseCases) return false;
         setSnapshot(next);
         if (successMsg) setNotice(successMsg);
         onSuccess?.(next);
         return true;
       } catch (e) {
-        setError(e instanceof Error ? e.message : 'Unexpected error');
+        if (activeUseCasesRef.current === currentUseCases) {
+          setError(e instanceof Error ? e.message : 'Unexpected error');
+        }
         return false;
+      } finally {
+        busyRef.current = false;
+        setBusy(false);
       }
     },
     []
@@ -70,12 +107,13 @@ export function useKhata(useCases: KhataUseCases) {
   // Home dashboard shows TODAY's numbers.
   const todaySummary = useMemo(
     () => (snapshot ? computeDashboardSummary(snapshot, 'today') : null),
-    [snapshot]
+    [snapshot, dayKey]
   );
 
   return {
     snapshot,
     todaySummary,
+    busy,
     error,
     notice,
     lastSale,
@@ -103,7 +141,7 @@ export function useKhata(useCases: KhataUseCases) {
     deleteProduct: (productId: string) =>
       runAction(() => useCases.deleteProduct(productId), 'Moved product to Recycle Bin.'),
     restockProduct: (input: RestockInput) =>
-      runAction(() => useCases.restockProduct(input), 'Stock +5 added.'),
+      runAction(() => useCases.restockProduct(input), `Stock +${input.addedQty} added.`),
     restockAllLow: () =>
       runAction(() => useCases.restockAllLow(), 'All low-stock items restocked.'),
     addNote: (input: AddNoteInput) =>
@@ -114,6 +152,8 @@ export function useKhata(useCases: KhataUseCases) {
       runAction(() => useCases.deleteNote(noteId), 'Note deleted.'),
     collectDue: (input: CollectDueInput) =>
       runAction(() => useCases.collectDue(input), 'Due balance updated.'),
+    addManualDue: (input: AddManualDueInput) =>
+      runAction(() => useCases.addManualDue(input), 'Due entry added.'),
     addExpense: (input: AddExpenseInput) =>
       runAction(() => useCases.addExpense(input), 'Expense added.'),
     deleteExpense: (expenseId: string) =>
@@ -128,16 +168,30 @@ export function useKhata(useCases: KhataUseCases) {
       runAction(() => useCases.addCashAdjustment(input), 'Cash Box entry saved.'),
     createEmiPlan: (input: CreateEmiInput) =>
       runAction(() => useCases.createEmiPlan(input), 'EMI plan created.'),
-    payEmiInstallment: (planId: string) =>
-      runAction(() => useCases.payEmiInstallment(planId), 'EMI installment collected.'),
+    updateEmiPlan: (input: UpdateEmiInput) =>
+      runAction(() => useCases.updateEmiPlan(input), 'EMI plan updated.'),
+    deleteEmiPlan: (planId: string) =>
+      runAction(() => useCases.deleteEmiPlan(planId), 'EMI plan deleted.'),
+    payEmiInstallment: (planId: string, paymentMethod?: PaymentMethod) =>
+      runAction(() => useCases.payEmiInstallment(planId, paymentMethod), 'EMI installment collected.'),
     addStaff: (input: AddStaffInput) =>
       runAction(() => useCases.addStaff(input), 'Staff member added.'),
+    updateStaff: (input: UpdateStaffInput) =>
+      runAction(() => useCases.updateStaff(input), 'Staff member updated.'),
+    deleteStaff: (staffId: string) =>
+      runAction(() => useCases.deleteStaff(staffId), 'Staff member removed.'),
+    setOwnerPin: (pin: string) =>
+      runAction(() => useCases.setOwnerPin(pin), 'Owner PIN updated.'),
     toggleStaffAttendance: (staffId: string) =>
       runAction(() => useCases.toggleStaffAttendance(staffId), 'Attendance updated.'),
-    payStaffSalary: (staffId: string) =>
-      runAction(() => useCases.payStaffSalary(staffId), 'Salary paid & logged in Expense Book.'),
+    payStaffSalary: (staffId: string, paymentMethod?: PaymentMethod) =>
+      runAction(() => useCases.payStaffSalary(staffId, paymentMethod), 'Salary paid & logged in Expense Book.'),
     addContact: (input: AddContactInput) =>
       runAction(() => useCases.addContact(input), 'Contact saved.'),
+    updateContact: (input: UpdateContactInput) =>
+      runAction(() => useCases.updateContact(input), 'Contact updated.'),
+    deleteContact: (contactId: string) =>
+      runAction(() => useCases.deleteContact(contactId), 'Contact deleted.'),
     updateShop: (input: UpdateShopInput) =>
       runAction(() => useCases.updateShop(input), 'Shop profile saved.'),
     exportBackup: () => useCases.exportBackup(),

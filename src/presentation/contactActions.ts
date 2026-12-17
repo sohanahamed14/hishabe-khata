@@ -1,6 +1,6 @@
-// LAYER 4: PRESENTATION — Opens the phone's own Dialer / SMS app. No server or API involved.
+// LAYER 4: PRESENTATION — Opens the phone's own Dialer / SMS / WhatsApp / Share sheet.
 
-import { Linking } from 'react-native';
+import { Linking, Platform, Share } from 'react-native';
 
 function cleanPhone(phone: string): string {
   return phone.replace(/[^\d+]/g, '');
@@ -15,27 +15,30 @@ async function open(url: string, failMessage: string, onError: (message: string)
 }
 
 export function openCall(phone: string, onError: (message: string) => void) {
-  if (!cleanPhone(phone)) {
+  const cleaned = cleanPhone(phone);
+  if (!cleaned) {
     onError('No phone number saved for this contact.');
     return Promise.resolve();
   }
-  return open(`tel:${cleanPhone(phone)}`, 'Cannot open the phone dialer.', onError);
+  return open(`tel:${cleaned}`, 'Cannot open the phone dialer.', onError);
 }
 
 export function openSms(phone: string, body: string, onError: (message: string) => void) {
-  if (!cleanPhone(phone)) {
+  const cleaned = cleanPhone(phone);
+  if (!cleaned) {
     onError('No phone number saved for this contact.');
     return Promise.resolve();
   }
+  const sep = Platform.OS === 'ios' ? '&' : '?';
   return open(
-    `sms:${cleanPhone(phone)}?body=${encodeURIComponent(body)}`,
+    `sms:${cleaned}${sep}body=${encodeURIComponent(body)}`,
     'Cannot open the SMS app.',
     onError
   );
 }
 
 export function openWhatsApp(phone: string, body: string, onError: (message: string) => void) {
-  let digits = cleanPhone(phone).replace(/^\+/, '');
+  let digits = cleanPhone(phone).replace(/^\+/, '').replace(/^00/, '');
   if (!digits) {
     onError('No phone number saved for this contact.');
     return Promise.resolve();
@@ -49,4 +52,23 @@ export function openWhatsApp(phone: string, body: string, onError: (message: str
     'Cannot open WhatsApp.',
     onError
   );
+}
+
+export async function shareText(
+  message: string,
+  onError?: (message: string) => void,
+  title?: string
+): Promise<void> {
+  try {
+    await Share.share(title ? { title, message } : { message });
+  } catch {
+    onError?.('Could not open the share sheet.');
+  }
+}
+
+export function parseNumberInput(raw: string): number {
+  const cleaned = raw.trim().replace(/,/g, '');
+  if (!cleaned) return NaN;
+  const parsed = Number(cleaned);
+  return Number.isFinite(parsed) ? parsed : NaN;
 }

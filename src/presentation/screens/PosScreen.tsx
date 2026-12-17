@@ -1,17 +1,23 @@
-import React, { useState } from 'react';
-import { Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { QuickSaleInput, RecordSaleInput } from '../../application/useCases';
 import { buildReceiptText, formatTaka } from '../../domain/calculations';
-import type { PaymentMethod, Product, Sale, ShopProfile } from '../../domain/types';
+import type { Contact, PaymentMethod, Product, Sale, ShopProfile } from '../../domain/types';
+import { ContactPicker } from '../components/ContactPicker';
+import { MethodChips } from '../components/MethodChips';
+import { parseNumberInput, shareText } from '../contactActions';
 import { colors } from '../theme';
 
 interface Props {
   shop: ShopProfile;
   products: Product[];
+  contacts: Contact[];
   lastSale: Sale | null;
+  busy?: boolean;
   onRecordSale: (input: RecordSaleInput) => Promise<boolean>;
   onRecordQuickSale: (input: QuickSaleInput) => Promise<boolean>;
   onDismissReceipt: () => void;
+  onError: (msg: string) => void;
 }
 
 interface CartLine {
@@ -20,15 +26,17 @@ interface CartLine {
 }
 
 type PosMode = 'catalog' | 'quick';
-const METHODS: PaymentMethod[] = ['cash', 'bkash', 'nagad', 'card'];
 
 export function PosScreen({
   shop,
   products,
+  contacts,
   lastSale,
+  busy = false,
   onRecordSale,
   onRecordQuickSale,
   onDismissReceipt,
+  onError,
 }: Props) {
   const [posMode, setPosMode] = useState<PosMode>('catalog');
   const [query, setQuery] = useState('');
@@ -49,6 +57,26 @@ export function PosScreen({
   const [quickCustomer, setQuickCustomer] = useState('');
   const [quickPhone, setQuickPhone] = useState('');
 
+  // Keep cart lines valid if products are deleted or stock decreases externally.
+  useEffect(() => {
+    setCart((prev) => {
+      const next = prev
+        .map((line) => {
+          const prod = products.find((p) => p.id === line.productId);
+          if (!prod || prod.stock <= 0) return null;
+          return { ...line, qty: Math.min(prod.stock, line.qty) };
+        })
+        .filter((l): l is CartLine => l !== null);
+      if (
+        next.length === prev.length &&
+        next.every((l, i) => l.productId === prev[i]?.productId && l.qty === prev[i]?.qty)
+      ) {
+        return prev;
+      }
+      return next;
+    });
+  }, [products]);
+
   const find = (id: string) => products.find((p) => p.id === id);
   const needle = query.trim().toLowerCase();
   const visible = products.filter(
@@ -66,27 +94,34 @@ export function PosScreen({
     : undefined;
 
   const subtotal = cart.reduce((sum, l) => sum + (find(l.productId)?.sellPrice ?? 0) * l.qty, 0);
-  const discountValue = Math.min(subtotal, Math.max(0, Number(discount) || 0));
+  const rawDiscount = discount.trim() === '' ? 0 : parseNumberInput(discount);
+  const discountValue = Number.isFinite(rawDiscount) ? Math.min(subtotal, Math.max(0, rawDiscount)) : 0;
   const afterDiscount = subtotal - discountValue;
-  const taxPct = Math.max(0, Math.min(100, Number(taxRate) || 0));
+  const rawTax = taxRate.trim() === '' ? 0 : parseNumberInput(taxRate);
+  const taxPct = Number.isFinite(rawTax) ? Math.max(0, Math.min(100, rawTax)) : 0;
   const taxAmt = Math.round((afterDiscount * taxPct) / 100);
   const total = afterDiscount + taxAmt;
-  const paidValue = paid.trim() === '' ? total : Math.min(total, Math.max(0, Number(paid) || 0));
+  const rawPaid = paid.trim() === '' ? total : parseNumberInput(paid);
+  const paidValue = Number.isFinite(rawPaid) ? Math.min(total, Math.max(0, rawPaid)) : 0;
+  const changeBack = Number.isFinite(rawPaid) && rawPaid > total ? rawPaid - total : 0;
   const due = total - paidValue;
 
-  const qAmt = Math.max(0, Number(quickAmount) || 0);
-  const qTaxPct = Math.max(0, Math.min(100, Number(quickTax) || 0));
+  const rawQAmt = quickAmount.trim() === '' ? 0 : parseNumberInput(quickAmount);
+  const qAmt = Number.isFinite(rawQAmt) ? Math.max(0, rawQAmt) : 0;
+  const rawQTax = quickTax.trim() === '' ? 0 : parseNumberInput(quickTax);
+  const qTaxPct = Number.isFinite(rawQTax) ? Math.max(0, Math.min(100, rawQTax)) : 0;
   const qTaxAmt = Math.round((qAmt * qTaxPct) / 100);
   const qTotal = qAmt + qTaxAmt;
-  const qPaidVal =
-    quickPaid.trim() === '' ? qTotal : Math.min(qTotal, Math.max(0, Number(quickPaid) || 0));
+  const rawQPaid = quickPaid.trim() === '' ? qTotal : parseNumberInput(quickPaid);
+  const qPaidVal = Number.isFinite(rawQPaid) ? Math.min(qTotal, Math.max(0, rawQPaid)) : 0;
+  const qChangeBack = Number.isFinite(rawQPaid) && rawQPaid > qTotal ? rawQPaid - qTotal : 0;
   const qDue = qTotal - qPaidVal;
 
   const addToCart = (product: Product) => {
     if (product.stock <= 0) return;
     setCart((prev) => {
       const existing = prev.find((l) => l.productId === product.id);
-      if (!existing) return [...prev, { productId: product.id, qty: 1 }];
+      if (!existing) return [...prev, { productId: product.id, qty: Math.min(product.stock, 1) }];
       return prev.map((l) =>
         l.productId === product.id ? { ...l, qty: Math.min(product.stock, l.qty + 1) } : l
       );
@@ -103,6 +138,22 @@ export function PosScreen({
   };
 
   const handleConfirm = async () => {
+    if (discount.trim() !== '' && (!Number.isFinite(rawDiscount) || rawDiscount < 0)) {
+      onError('Enter a valid non-negative discount.');
+      return;
+    }
+    if (rawDiscount > subtotal) {
+      onError('Discount cannot exceed the subtotal.');
+      return;
+    }
+    if (taxRate.trim() !== '' && (!Number.isFinite(rawTax) || rawTax < 0 || rawTax > 100)) {
+      onError('VAT/Tax % must be between 0 and 100.');
+      return;
+    }
+    if (paid.trim() !== '' && (!Number.isFinite(rawPaid) || rawPaid < 0)) {
+      onError('Enter a valid paid amount.');
+      return;
+    }
     const ok = await onRecordSale({
       items: cart.map((l) => ({ productId: l.productId, quantity: l.qty })),
       discount: discountValue,
@@ -124,6 +175,18 @@ export function PosScreen({
   };
 
   const handleConfirmQuick = async () => {
+    if (!Number.isFinite(rawQAmt) || rawQAmt <= 0) {
+      onError('Enter a valid sale amount greater than zero.');
+      return;
+    }
+    if (quickTax.trim() !== '' && (!Number.isFinite(rawQTax) || rawQTax < 0 || rawQTax > 100)) {
+      onError('VAT/Tax % must be between 0 and 100.');
+      return;
+    }
+    if (quickPaid.trim() !== '' && (!Number.isFinite(rawQPaid) || rawQPaid < 0)) {
+      onError('Enter a valid paid amount.');
+      return;
+    }
     const ok = await onRecordQuickSale({
       itemName: quickItem,
       amount: qAmt,
@@ -144,7 +207,7 @@ export function PosScreen({
   };
 
   const shareReceipt = (sale: Sale) => {
-    void Share.share({ message: buildReceiptText(sale, shop) });
+    void shareText(buildReceiptText(sale, shop), onError);
   };
 
   return (
@@ -192,6 +255,7 @@ export function PosScreen({
           <TextInput
             style={styles.input}
             placeholder="Sale Amount (৳)"
+            placeholderTextColor={colors.muted}
             keyboardType="numeric"
             value={quickAmount}
             onChangeText={setQuickAmount}
@@ -199,6 +263,7 @@ export function PosScreen({
           <TextInput
             style={styles.input}
             placeholder="Item / Note (optional, e.g. Misc Grocery)"
+            placeholderTextColor={colors.muted}
             value={quickItem}
             onChangeText={setQuickItem}
           />
@@ -206,6 +271,7 @@ export function PosScreen({
             <TextInput
               style={[styles.input, styles.flex]}
               placeholder="VAT/Tax % (opt)"
+              placeholderTextColor={colors.muted}
               keyboardType="numeric"
               value={quickTax}
               onChangeText={setQuickTax}
@@ -213,52 +279,52 @@ export function PosScreen({
             <TextInput
               style={[styles.input, styles.flex]}
               placeholder={`Paid ৳ (full ${qTotal})`}
+              placeholderTextColor={colors.muted}
               keyboardType="numeric"
               value={quickPaid}
               onChangeText={setQuickPaid}
             />
           </View>
 
-          <View style={styles.row}>
-            {METHODS.map((m) => (
-              <Pressable
-                key={m}
-                style={[styles.methodChip, quickMethod === m && styles.methodChipActive]}
-                onPress={() => setQuickMethod(m)}
-              >
-                <Text style={[styles.methodText, quickMethod === m && styles.methodTextActive]}>
-                  {m.toUpperCase()}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
+          <MethodChips value={quickMethod} onChange={setQuickMethod} />
 
-          {qDue > 0 && (
-            <>
-              <Text style={styles.dueWarn}>{formatTaka(qDue)} will be added to customer Due Book</Text>
-              <TextInput
-                style={styles.input}
-                placeholder="Customer Name (required)"
-                value={quickCustomer}
-                onChangeText={setQuickCustomer}
-              />
-              <TextInput
-                style={styles.input}
-                placeholder="Customer Phone (optional)"
-                keyboardType="phone-pad"
-                value={quickPhone}
-                onChangeText={setQuickPhone}
-              />
-            </>
+          {qChangeBack > 0 && (
+            <Text style={styles.changeHint}>Return Change: {formatTaka(qChangeBack)}</Text>
           )}
+          {qDue > 0 && (
+            <Text style={styles.dueWarn}>{formatTaka(qDue)} will be added to customer Due Book</Text>
+          )}
+          <ContactPicker
+            contacts={contacts}
+            type="customer"
+            value={quickCustomer}
+            placeholder={qDue > 0 ? 'Customer Name (required)' : 'Customer Name (opt)'}
+            onChangeText={setQuickCustomer}
+            onSelect={(c) => {
+              setQuickCustomer(c.name);
+              setQuickPhone(c.phone);
+            }}
+          />
+          <TextInput
+            style={styles.input}
+            placeholder="Customer Phone (opt)"
+            placeholderTextColor={colors.muted}
+            keyboardType="phone-pad"
+            value={quickPhone}
+            onChangeText={setQuickPhone}
+          />
 
           <View style={styles.totals}>
             {qTaxAmt > 0 && <TotalLine label={`VAT/Tax (${qTaxPct}%)`} value={`+${formatTaka(qTaxAmt)}`} />}
             <TotalLine label="Total Bill" value={formatTaka(qTotal)} strong />
           </View>
 
-          <Pressable style={styles.checkoutBtn} onPress={() => void handleConfirmQuick()}>
-            <Text style={styles.checkoutText}>Save Quick Sale</Text>
+          <Pressable
+            style={[styles.checkoutBtn, busy && styles.disabled]}
+            disabled={busy}
+            onPress={() => void handleConfirmQuick()}
+          >
+            <Text style={styles.checkoutText}>{busy ? 'Saving…' : 'Save Quick Sale'}</Text>
           </Pressable>
         </View>
       ) : (
@@ -266,6 +332,7 @@ export function PosScreen({
           <TextInput
             style={styles.input}
             placeholder="Search name, SKU, or scan barcode…"
+            placeholderTextColor={colors.muted}
             value={query}
             onChangeText={setQuery}
             onSubmitEditing={() => {
@@ -308,7 +375,7 @@ export function PosScreen({
                   <Text style={styles.productMeta}>
                     {product.category}
                     {product.barcode ? ` • #${product.barcode}` : ''} •{' '}
-                    {out ? 'OUT OF STOCK' : `Stock: ${product.stock}`}
+                    {out ? 'OUT OF STOCK' : `Stock: ${product.stock}${product.unit ? ` ${product.unit}` : ''}`}
                   </Text>
                 </View>
                 <Text style={styles.price}>{formatTaka(product.sellPrice)}</Text>
@@ -330,7 +397,8 @@ export function PosScreen({
                     <View style={styles.flex}>
                       <Text style={styles.productName}>{product.name}</Text>
                       <Text style={styles.productMeta}>
-                        {formatTaka(product.sellPrice)} × {line.qty} = {formatTaka(product.sellPrice * line.qty)}
+                        {formatTaka(product.sellPrice)} × {line.qty}
+                        {product.unit ? ` ${product.unit}` : ''} = {formatTaka(product.sellPrice * line.qty)}
                       </Text>
                     </View>
                     <View style={styles.stepper}>
@@ -350,6 +418,7 @@ export function PosScreen({
                 <TextInput
                   style={[styles.input, styles.flex]}
                   placeholder="Discount ৳"
+                  placeholderTextColor={colors.muted}
                   keyboardType="numeric"
                   value={discount}
                   onChangeText={setDiscount}
@@ -357,6 +426,7 @@ export function PosScreen({
                 <TextInput
                   style={[styles.input, styles.flex]}
                   placeholder="VAT % (opt)"
+                  placeholderTextColor={colors.muted}
                   keyboardType="numeric"
                   value={taxRate}
                   onChangeText={setTaxRate}
@@ -364,44 +434,40 @@ export function PosScreen({
                 <TextInput
                   style={[styles.input, styles.flex]}
                   placeholder={`Paid ৳ (${total})`}
+                  placeholderTextColor={colors.muted}
                   keyboardType="numeric"
                   value={paid}
                   onChangeText={setPaid}
                 />
               </View>
 
-              <View style={styles.row}>
-                {METHODS.map((m) => (
-                  <Pressable
-                    key={m}
-                    style={[styles.methodChip, method === m && styles.methodChipActive]}
-                    onPress={() => setMethod(m)}
-                  >
-                    <Text style={[styles.methodText, method === m && styles.methodTextActive]}>
-                      {m.toUpperCase()}
-                    </Text>
-                  </Pressable>
-                ))}
-              </View>
+              <MethodChips value={method} onChange={setMethod} />
 
-              {due > 0 && (
-                <>
-                  <Text style={styles.dueWarn}>{formatTaka(due)} will be added to customer Due Book</Text>
-                  <TextInput
-                    style={styles.input}
-                    placeholder="Customer Name (required)"
-                    value={customerName}
-                    onChangeText={setCustomerName}
-                  />
-                  <TextInput
-                    style={styles.input}
-                    placeholder="Customer Phone (optional)"
-                    keyboardType="phone-pad"
-                    value={customerPhone}
-                    onChangeText={setCustomerPhone}
-                  />
-                </>
+              {changeBack > 0 && (
+                <Text style={styles.changeHint}>Return Change: {formatTaka(changeBack)}</Text>
               )}
+              {due > 0 && (
+                <Text style={styles.dueWarn}>{formatTaka(due)} will be added to customer Due Book</Text>
+              )}
+              <ContactPicker
+                contacts={contacts}
+                type="customer"
+                value={customerName}
+                placeholder={due > 0 ? 'Customer Name (required)' : 'Customer Name (opt)'}
+                onChangeText={setCustomerName}
+                onSelect={(c) => {
+                  setCustomerName(c.name);
+                  setCustomerPhone(c.phone);
+                }}
+              />
+              <TextInput
+                style={styles.input}
+                placeholder="Customer Phone (opt)"
+                placeholderTextColor={colors.muted}
+                keyboardType="phone-pad"
+                value={customerPhone}
+                onChangeText={setCustomerPhone}
+              />
 
               <View style={styles.totals}>
                 <TotalLine label="Subtotal" value={formatTaka(subtotal)} />
@@ -410,8 +476,12 @@ export function PosScreen({
                 <TotalLine label="Total Bill" value={formatTaka(total)} strong />
               </View>
 
-              <Pressable style={styles.checkoutBtn} onPress={() => void handleConfirm()}>
-                <Text style={styles.checkoutText}>Confirm Sale</Text>
+              <Pressable
+                style={[styles.checkoutBtn, busy && styles.disabled]}
+                disabled={busy}
+                onPress={() => void handleConfirm()}
+              >
+                <Text style={styles.checkoutText}>{busy ? 'Saving…' : 'Confirm Sale'}</Text>
               </Pressable>
             </View>
           )}
@@ -460,6 +530,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 9,
     backgroundColor: colors.surface,
+    color: colors.ink,
   },
   barcodeQuickAdd: {
     backgroundColor: colors.brandYellow,
@@ -508,10 +579,7 @@ const styles = StyleSheet.create({
   },
   stepBtnText: { fontSize: 18, fontWeight: '800', color: colors.ink },
   qtyVal: { fontSize: 15, fontWeight: '800', color: colors.ink, minWidth: 22, textAlign: 'center' },
-  methodChip: { flex: 1, paddingVertical: 9, borderRadius: 8, borderWidth: 1, borderColor: colors.border, alignItems: 'center' },
-  methodChipActive: { backgroundColor: colors.ink, borderColor: colors.ink },
-  methodText: { fontWeight: '700', fontSize: 11, color: colors.ink },
-  methodTextActive: { color: colors.brandYellow },
+  changeHint: { fontSize: 12, fontWeight: '800', color: colors.success },
   dueWarn: { fontSize: 12, fontWeight: '700', color: colors.danger },
   totals: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 8, gap: 4 },
   totalLine: { flexDirection: 'row', justifyContent: 'space-between' },
@@ -521,4 +589,5 @@ const styles = StyleSheet.create({
   totalValueStrong: { fontSize: 18, fontWeight: '900', color: colors.success },
   checkoutBtn: { backgroundColor: colors.brandYellow, paddingVertical: 13, borderRadius: 10, alignItems: 'center' },
   checkoutText: { color: colors.ink, fontWeight: '900', fontSize: 15 },
+  disabled: { opacity: 0.45 },
 });

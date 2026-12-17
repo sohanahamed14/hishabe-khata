@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
+import React, { useMemo, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
   buildCashBook,
   buildReportText,
@@ -12,10 +12,12 @@ import {
   topProducts,
 } from '../../domain/calculations';
 import type { KhataSnapshot, Period } from '../../domain/types';
+import { shareText } from '../contactActions';
 import { colors } from '../theme';
 
 interface Props {
   snapshot: KhataSnapshot;
+  onError: (msg: string) => void;
 }
 
 const PERIODS: { key: Period; label: string }[] = [
@@ -25,14 +27,19 @@ const PERIODS: { key: Period; label: string }[] = [
   { key: 'all', label: 'All Time' },
 ];
 
-export function ReportScreen({ snapshot }: Props) {
+export function ReportScreen({ snapshot, onError }: Props) {
   const [period, setPeriod] = useState<Period>('today');
 
-  const summary = computeDashboardSummary(snapshot, period);
-  const top = topProducts(snapshot, period);
-  const cashBook = buildCashBook(snapshot)
-    .filter((entry) => inPeriod(entry.createdAt, period))
-    .slice(0, 15);
+  const { summary, top, cashBook } = useMemo(
+    () => ({
+      summary: computeDashboardSummary(snapshot, period),
+      top: topProducts(snapshot, period),
+      cashBook: buildCashBook(snapshot)
+        .filter((entry) => inPeriod(entry.createdAt, period))
+        .slice(0, 15),
+    }),
+    [snapshot, period]
+  );
   const maxVal = Math.max(summary.totalSales, summary.totalPurchases, summary.totalExpenses, 1);
 
   return (
@@ -59,7 +66,7 @@ export function ReportScreen({ snapshot }: Props) {
 
       <Pressable
         style={styles.shareBtn}
-        onPress={() => void Share.share({ message: buildReportText(snapshot, period) })}
+        onPress={() => void shareText(buildReportText(snapshot, period), onError)}
       >
         <Text style={styles.shareText}>Share Business Statement</Text>
       </Pressable>
@@ -67,13 +74,13 @@ export function ReportScreen({ snapshot }: Props) {
       <View style={styles.csvRow}>
         <Pressable
           style={styles.csvBtn}
-          onPress={() => void Share.share({ title: 'sales.csv', message: buildSalesCsv(snapshot) })}
+          onPress={() => void shareText(buildSalesCsv(snapshot), onError, 'sales.csv')}
         >
           <Text style={styles.csvText}>Export Sales CSV</Text>
         </Pressable>
         <Pressable
           style={styles.csvBtn}
-          onPress={() => void Share.share({ title: 'stock.csv', message: buildStockCsv(snapshot) })}
+          onPress={() => void shareText(buildStockCsv(snapshot), onError, 'stock.csv')}
         >
           <Text style={styles.csvText}>Export Stock CSV</Text>
         </Pressable>
@@ -84,7 +91,7 @@ export function ReportScreen({ snapshot }: Props) {
         <View style={styles.cashRow}>
           <CashBox label="Cash In" value={formatTaka(summary.cashIn)} color={colors.success} />
           <CashBox label="Cash Out" value={formatTaka(summary.cashOut)} color={colors.danger} />
-          <CashBox label="Drawer" value={formatTaka(summary.drawerCash)} color={colors.ink} />
+          <CashBox label="Drawer Now" value={formatTaka(summary.drawerCash)} color={colors.ink} />
         </View>
       </View>
 
@@ -108,7 +115,12 @@ export function ReportScreen({ snapshot }: Props) {
       </View>
 
       <View style={styles.card}>
-        <Text style={styles.cardTitle}>Balance Snapshot (right now)</Text>
+        <Text style={styles.cardTitle}>Balance & Wallets (right now)</Text>
+        <StatLine label="Cash Drawer (physical)" value={formatTaka(summary.walletBalances.cash)} />
+        <StatLine label="bKash wallet" value={formatTaka(summary.walletBalances.bkash)} />
+        <StatLine label="Nagad wallet" value={formatTaka(summary.walletBalances.nagad)} />
+        <StatLine label="Card / Bank" value={formatTaka(summary.walletBalances.card)} />
+        <StatLine label="Total liquid balance" value={formatTaka(summary.totalLiquidBalance)} />
         <StatLine label="Inventory value (cost)" value={formatTaka(summary.stockValue)} />
         <StatLine label="Customers owe you" value={formatTaka(summary.customerDue)} />
         <StatLine label="You owe suppliers" value={formatTaka(summary.supplierDue)} />
@@ -122,7 +134,9 @@ export function ReportScreen({ snapshot }: Props) {
           <View key={entry.id} style={styles.statLine}>
             <View style={styles.flex}>
               <Text style={styles.statLabel} numberOfLines={1}>{entry.label}</Text>
-              <Text style={styles.statDate}>{formatDate(entry.createdAt)}</Text>
+              <Text style={styles.statDate}>
+                {formatDate(entry.createdAt)} • {entry.paymentMethod.toUpperCase()}
+              </Text>
             </View>
             <Text style={[styles.statVal, { color: entry.direction === 'in' ? colors.success : colors.danger }]}>
               {entry.direction === 'in' ? '+' : '-'}
@@ -152,7 +166,15 @@ function BarRow({ label, amount, ratio, color }: { label: string; amount: number
         <Text style={[styles.barValue, { color }]}>{formatTaka(amount)}</Text>
       </View>
       <View style={styles.barTrack}>
-        <View style={[styles.barFill, { width: `${Math.max(3, Math.round(ratio * 100))}%`, backgroundColor: color }]} />
+        <View
+          style={[
+            styles.barFill,
+            {
+              width: amount <= 0 ? '0%' : `${Math.max(3, Math.round(ratio * 100))}%`,
+              backgroundColor: color,
+            },
+          ]}
+        />
       </View>
     </View>
   );

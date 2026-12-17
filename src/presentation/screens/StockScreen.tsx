@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Alert, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from 'react-native';
+import React, { useMemo, useState } from 'react';
+import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { AddProductInput, RestockInput, UpdateProductInput } from '../../application/useCases';
 import {
   buildReorderList,
@@ -9,18 +9,24 @@ import {
   isLowStock,
 } from '../../domain/calculations';
 import type { Product, StaffRole } from '../../domain/types';
+import { parseNumberInput, shareText } from '../contactActions';
 import { colors } from '../theme';
+
+const UNITS = ['pcs', 'kg', 'g', 'L', 'pack', 'box', 'bag', 'dozen'];
+const DEFAULT_CATEGORIES = ['General', 'Grocery', 'Beverage', 'Personal Care', 'Medicine', 'Electronics'];
 
 interface Props {
   shopName: string;
   products: Product[];
   stockValue: number;
   activeRole: StaffRole;
+  busy?: boolean;
   onRestock: (input: RestockInput) => Promise<boolean>;
   onRestockAllLow: () => Promise<boolean>;
   onAddProduct: (input: AddProductInput) => Promise<boolean>;
   onUpdateProduct: (input: UpdateProductInput) => Promise<boolean>;
   onDeleteProduct: (productId: string) => Promise<boolean>;
+  onError: (msg: string) => void;
 }
 
 export function StockScreen({
@@ -28,18 +34,24 @@ export function StockScreen({
   products,
   stockValue,
   activeRole,
+  busy = false,
   onRestock,
   onRestockAllLow,
   onAddProduct,
   onUpdateProduct,
   onDeleteProduct,
+  onError,
 }: Props) {
   const isSalesOnly = activeRole === 'sales';
   const reorderItems = !isSalesOnly ? buildReorderList(products) : [];
+  const lowStockReorderCount = reorderItems.filter((i) => i.reason === 'low-stock').length;
   const reorderEstCost = reorderItems.reduce((sum, i) => sum + i.estimatedCost, 0);
 
   const [query, setQuery] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [name, setName] = useState('');
+  const [category, setCategory] = useState('General');
+  const [unit, setUnit] = useState('pcs');
   const [cost, setCost] = useState('');
   const [sell, setSell] = useState('');
   const [qty, setQty] = useState('');
@@ -49,31 +61,76 @@ export function StockScreen({
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
+  const [editCategory, setEditCategory] = useState('');
+  const [editUnit, setEditUnit] = useState('pcs');
   const [editCost, setEditCost] = useState('');
   const [editSell, setEditSell] = useState('');
+  const [editStock, setEditStock] = useState('');
   const [editLow, setEditLow] = useState('');
   const [editBarcode, setEditBarcode] = useState('');
   const [editExpiry, setEditExpiry] = useState('');
   const [editWarranty, setEditWarranty] = useState('');
 
+  const filterCategories = useMemo(() => {
+    const set = new Set<string>(['All']);
+    for (const p of products) {
+      if (p.category?.trim()) set.add(p.category.trim());
+    }
+    return [...set];
+  }, [products]);
+
+  const categorySuggestions = useMemo(() => {
+    const set = new Set<string>(DEFAULT_CATEGORIES);
+    for (const p of products) {
+      if (p.category?.trim()) set.add(p.category.trim());
+    }
+    return [...set];
+  }, [products]);
+
+  const activeCategoryFilter = filterCategories.includes(selectedCategory) ? selectedCategory : 'All';
+
   const needle = query.trim().toLowerCase();
-  const visible = products.filter(
-    (p) =>
+  const visible = products.filter((p) => {
+    if (activeCategoryFilter !== 'All' && p.category !== activeCategoryFilter) return false;
+    return (
       p.name.toLowerCase().includes(needle) ||
       p.sku.toLowerCase().includes(needle) ||
+      p.category.toLowerCase().includes(needle) ||
       (p.barcode?.toLowerCase().includes(needle) ?? false)
-  );
+    );
+  });
 
   const handleAdd = async () => {
+    const parsedCost = cost.trim() === '' ? 0 : parseNumberInput(cost);
+    const parsedSell = parseNumberInput(sell);
+    const parsedQty = qty.trim() === '' ? 0 : parseNumberInput(qty);
+    const parsedWarranty = warranty.trim() === '' ? undefined : parseNumberInput(warranty);
+    if (!Number.isFinite(parsedCost) || parsedCost < 0) {
+      onError('Enter a valid non-negative cost price.');
+      return;
+    }
+    if (!Number.isFinite(parsedSell) || parsedSell <= 0) {
+      onError('Enter a valid selling price greater than zero.');
+      return;
+    }
+    if (!Number.isFinite(parsedQty) || parsedQty < 0) {
+      onError('Enter a valid non-negative stock quantity.');
+      return;
+    }
+    if (parsedWarranty !== undefined && (!Number.isFinite(parsedWarranty) || parsedWarranty < 0)) {
+      onError('Enter valid warranty months.');
+      return;
+    }
     const ok = await onAddProduct({
       name,
-      category: 'General',
-      costPrice: Number(cost) || 0,
-      sellPrice: Number(sell) || 0,
-      stock: Number(qty) || 0,
+      category,
+      unit,
+      costPrice: parsedCost,
+      sellPrice: parsedSell,
+      stock: parsedQty,
       barcode,
       expiryDate,
-      warrantyMonths: Number(warranty) || undefined,
+      warrantyMonths: parsedWarranty,
     });
     if (ok) {
       setName('');
@@ -89,8 +146,11 @@ export function StockScreen({
   const startEdit = (product: Product) => {
     setEditingId(product.id);
     setEditName(product.name);
+    setEditCategory(product.category);
+    setEditUnit(product.unit ?? 'pcs');
     setEditCost(String(product.costPrice));
     setEditSell(String(product.sellPrice));
+    setEditStock(String(product.stock));
     setEditLow(String(product.lowStockThreshold));
     setEditBarcode(product.barcode ?? '');
     setEditExpiry(product.expiryDate ?? '');
@@ -99,15 +159,43 @@ export function StockScreen({
 
   const saveEdit = async () => {
     if (!editingId) return;
+    const parsedCost = parseNumberInput(editCost);
+    const parsedSell = parseNumberInput(editSell);
+    const parsedStock = parseNumberInput(editStock);
+    const parsedLow = editLow.trim() === '' ? 0 : parseNumberInput(editLow);
+    const parsedWarranty = editWarranty.trim() === '' ? undefined : parseNumberInput(editWarranty);
+    if (!Number.isFinite(parsedCost) || parsedCost < 0) {
+      onError('Enter a valid non-negative cost price.');
+      return;
+    }
+    if (!Number.isFinite(parsedSell) || parsedSell <= 0) {
+      onError('Enter a valid selling price greater than zero.');
+      return;
+    }
+    if (!Number.isFinite(parsedStock) || parsedStock < 0) {
+      onError('Enter a valid non-negative stock count.');
+      return;
+    }
+    if (!Number.isFinite(parsedLow) || parsedLow < 0) {
+      onError('Enter a valid low-stock threshold.');
+      return;
+    }
+    if (parsedWarranty !== undefined && (!Number.isFinite(parsedWarranty) || parsedWarranty < 0)) {
+      onError('Enter valid warranty months.');
+      return;
+    }
     const ok = await onUpdateProduct({
       id: editingId,
       name: editName,
-      costPrice: Number(editCost) || 0,
-      sellPrice: Number(editSell) || 0,
-      lowStockThreshold: Number(editLow) || 0,
+      category: editCategory,
+      unit: editUnit,
+      costPrice: parsedCost,
+      sellPrice: parsedSell,
+      stock: parsedStock,
+      lowStockThreshold: parsedLow,
       barcode: editBarcode,
       expiryDate: editExpiry,
-      warrantyMonths: Number(editWarranty) || undefined,
+      warrantyMonths: parsedWarranty,
     });
     if (ok) setEditingId(null);
   };
@@ -124,6 +212,17 @@ export function StockScreen({
         },
       },
     ]);
+  };
+
+  const confirmRestockAll = () => {
+    Alert.alert(
+      'Restock All Low Items?',
+      `Add suggested stock quantities to ${lowStockReorderCount} low-stock product(s)?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Restock', onPress: () => void onRestockAllLow() },
+      ]
+    );
   };
 
   return (
@@ -143,18 +242,28 @@ export function StockScreen({
           {reorderItems.slice(0, 4).map((item) => (
             <Text key={item.productId} style={styles.reorderItem}>
               • {item.productName}: order +{item.suggestedQty} (stock {item.currentStock})
+              {item.reason === 'expiring' ? ' [Expiring]' : ''}
             </Text>
           ))}
+          {reorderItems.length > 4 && (
+            <Text style={styles.reorderMore}>+{reorderItems.length - 4} more item(s) in Share Order</Text>
+          )}
           <View style={styles.row}>
             <Pressable
               style={[styles.addBtn, styles.flex]}
-              onPress={() => void Share.share({ message: buildReorderText(reorderItems, shopName) })}
+              onPress={() => void shareText(buildReorderText(reorderItems, shopName), onError)}
             >
               <Text style={styles.addBtnText}>Share Order</Text>
             </Pressable>
-            <Pressable style={[styles.restockAllBtn, styles.flex]} onPress={() => void onRestockAllLow()}>
-              <Text style={styles.restockAllText}>Restock All Low</Text>
-            </Pressable>
+            {lowStockReorderCount > 0 && (
+              <Pressable
+                style={[styles.restockAllBtn, styles.flex, busy && styles.disabled]}
+                disabled={busy}
+                onPress={confirmRestockAll}
+              >
+                <Text style={styles.restockAllText}>Restock All Low</Text>
+              </Pressable>
+            )}
           </View>
         </View>
       )}
@@ -162,45 +271,166 @@ export function StockScreen({
       {!isSalesOnly && (
         <View style={styles.card}>
           <Text style={styles.cardTitle}>Add New Product</Text>
-          <TextInput style={styles.input} placeholder="Product Name" value={name} onChangeText={setName} />
+          <TextInput
+            style={styles.input}
+            placeholder="Product Name"
+            placeholderTextColor={colors.muted}
+            value={name}
+            onChangeText={setName}
+          />
           <View style={styles.row}>
-            <TextInput style={[styles.input, styles.flex]} placeholder="Cost ৳" keyboardType="numeric" value={cost} onChangeText={setCost} />
-            <TextInput style={[styles.input, styles.flex]} placeholder="Sell ৳" keyboardType="numeric" value={sell} onChangeText={setSell} />
-            <TextInput style={[styles.input, styles.flex]} placeholder="Qty" keyboardType="numeric" value={qty} onChangeText={setQty} />
+            <TextInput
+              style={[styles.input, styles.flex]}
+              placeholder="Category (e.g. Grocery)"
+              placeholderTextColor={colors.muted}
+              value={category}
+              onChangeText={setCategory}
+            />
+            <TextInput
+              style={[styles.input, styles.unitInput]}
+              placeholder="Unit"
+              placeholderTextColor={colors.muted}
+              value={unit}
+              onChangeText={setUnit}
+            />
+          </View>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipStrip}>
+            {categorySuggestions.map((cat) => (
+              <Pressable
+                key={cat}
+                style={[styles.miniChip, category === cat && styles.miniChipActive]}
+                onPress={() => setCategory(cat)}
+              >
+                <Text style={[styles.miniChipText, category === cat && styles.miniChipTextActive]}>
+                  {cat}
+                </Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipStrip}>
+            {UNITS.map((u) => (
+              <Pressable
+                key={u}
+                style={[styles.unitChip, unit === u && styles.unitChipActive]}
+                onPress={() => setUnit(u)}
+              >
+                <Text style={[styles.unitChipText, unit === u && styles.unitChipTextActive]}>
+                  {u}
+                </Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+          <View style={styles.row}>
+            <TextInput
+              style={[styles.input, styles.flex]}
+              placeholder="Cost ৳"
+              placeholderTextColor={colors.muted}
+              keyboardType="numeric"
+              value={cost}
+              onChangeText={setCost}
+            />
+            <TextInput
+              style={[styles.input, styles.flex]}
+              placeholder="Sell ৳"
+              placeholderTextColor={colors.muted}
+              keyboardType="numeric"
+              value={sell}
+              onChangeText={setSell}
+            />
+            <TextInput
+              style={[styles.input, styles.flex]}
+              placeholder={`Qty (${unit || 'pcs'})`}
+              placeholderTextColor={colors.muted}
+              keyboardType="numeric"
+              value={qty}
+              onChangeText={setQty}
+            />
           </View>
           <View style={styles.row}>
-            <TextInput style={[styles.input, styles.flex]} placeholder="Barcode (opt)" value={barcode} onChangeText={setBarcode} />
-            <TextInput style={[styles.input, styles.flex]} placeholder="Expiry YYYY-MM-DD" value={expiryDate} onChangeText={setExpiryDate} />
-            <TextInput style={[styles.input, styles.flex]} placeholder="Warranty (mo)" keyboardType="numeric" value={warranty} onChangeText={setWarranty} />
+            <TextInput
+              style={[styles.input, styles.flex]}
+              placeholder="Barcode (opt)"
+              placeholderTextColor={colors.muted}
+              value={barcode}
+              onChangeText={setBarcode}
+            />
+            <TextInput
+              style={[styles.input, styles.flex]}
+              placeholder="Expiry YYYY-MM-DD"
+              placeholderTextColor={colors.muted}
+              value={expiryDate}
+              onChangeText={setExpiryDate}
+            />
+            <TextInput
+              style={[styles.input, styles.flex]}
+              placeholder="Warranty (mo)"
+              placeholderTextColor={colors.muted}
+              keyboardType="numeric"
+              value={warranty}
+              onChangeText={setWarranty}
+            />
           </View>
-          <Pressable style={styles.addBtn} onPress={handleAdd}>
-            <Text style={styles.addBtnText}>+ Add Product</Text>
+          <Pressable
+            style={[styles.addBtn, busy && styles.disabled]}
+            disabled={busy}
+            onPress={() => void handleAdd()}
+          >
+            <Text style={styles.addBtnText}>{busy ? 'Saving…' : '+ Add Product'}</Text>
           </Pressable>
         </View>
       )}
 
       <Text style={styles.sectionTitle}>Stock List ({visible.length})</Text>
-      <TextInput style={styles.input} placeholder="Search name or barcode…" value={query} onChangeText={setQuery} />
+      <TextInput
+        style={styles.input}
+        placeholder="Search name, category, or barcode…"
+        placeholderTextColor={colors.muted}
+        value={query}
+        onChangeText={setQuery}
+      />
+
+      {filterCategories.length > 2 && (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipStrip}>
+          {filterCategories.map((cat) => (
+            <Pressable
+              key={cat}
+              style={[styles.filterChip, activeCategoryFilter === cat && styles.filterChipActive]}
+              onPress={() => setSelectedCategory(cat)}
+            >
+              <Text
+                style={[
+                  styles.filterChipText,
+                  activeCategoryFilter === cat && styles.filterChipTextActive,
+                ]}
+              >
+                {cat}
+              </Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+      )}
 
       {visible.map((product) => {
         const low = isLowStock(product);
         const expiry = getExpiryStatus(product);
         const editing = editingId === product.id;
+        const unitLabel = product.unit ?? 'pcs';
         return (
           <View key={product.id} style={styles.itemCard}>
             <View style={styles.itemTop}>
               <View style={styles.info}>
                 <Text style={styles.name}>{product.name}</Text>
                 <Text style={styles.meta}>
+                  {product.category} •{' '}
                   {isSalesOnly
-                    ? `Sell ${formatTaka(product.sellPrice)}`
-                    : `Cost ${formatTaka(product.costPrice)} • Sell ${formatTaka(product.sellPrice)} • Profit ${formatTaka(product.sellPrice - product.costPrice)}`}
+                    ? `Sell ${formatTaka(product.sellPrice)}/${unitLabel}`
+                    : `Cost ${formatTaka(product.costPrice)} • Sell ${formatTaka(product.sellPrice)}/${unitLabel} • Profit ${formatTaka(product.sellPrice - product.costPrice)}`}
                   {product.barcode ? ` • #${product.barcode}` : ''}
                 </Text>
                 <View style={styles.badgeRow}>
                   <View style={[styles.badge, low ? styles.badgeLow : styles.badgeOk]}>
                     <Text style={[styles.badgeText, low ? styles.badgeTextLow : styles.badgeTextOk]}>
-                      {low ? `LOW STOCK: ${product.stock}` : `In Stock: ${product.stock}`}
+                      {low ? `LOW: ${product.stock} ${unitLabel}` : `Stock: ${product.stock} ${unitLabel}`}
                     </Text>
                   </View>
                   {expiry === 'expired' && (
@@ -224,36 +454,114 @@ export function StockScreen({
                   ) : null}
                 </View>
               </View>
-              <View style={styles.sideBtns}>
-                <Pressable
-                  style={styles.restockBtn}
-                  onPress={() => onRestock({ productId: product.id, addedQty: 5 })}
-                >
-                  <Text style={styles.restockText}>+5</Text>
-                </Pressable>
-                {!isSalesOnly && (
-                  <Pressable style={styles.editBtn} onPress={() => (editing ? setEditingId(null) : startEdit(product))}>
+              {!isSalesOnly && (
+                <View style={styles.sideBtns}>
+                  <Pressable
+                    style={[styles.restockBtn, busy && styles.disabled]}
+                    disabled={busy}
+                    onPress={() => void onRestock({ productId: product.id, addedQty: 5 })}
+                  >
+                    <Text style={styles.restockText}>+5</Text>
+                  </Pressable>
+                  <Pressable
+                    style={styles.editBtn}
+                    onPress={() => (editing ? setEditingId(null) : startEdit(product))}
+                  >
                     <Text style={styles.editText}>{editing ? 'Close' : 'Edit'}</Text>
                   </Pressable>
-                )}
-              </View>
+                </View>
+              )}
             </View>
 
             {editing && !isSalesOnly && (
               <View style={styles.editBox}>
-                <TextInput style={styles.input} placeholder="Name" value={editName} onChangeText={setEditName} />
+                <TextInput
+                  style={styles.input}
+                  placeholder="Name"
+                  placeholderTextColor={colors.muted}
+                  value={editName}
+                  onChangeText={setEditName}
+                />
                 <View style={styles.row}>
-                  <TextInput style={[styles.input, styles.flex]} placeholder="Cost ৳" keyboardType="numeric" value={editCost} onChangeText={setEditCost} />
-                  <TextInput style={[styles.input, styles.flex]} placeholder="Sell ৳" keyboardType="numeric" value={editSell} onChangeText={setEditSell} />
-                  <TextInput style={[styles.input, styles.flex]} placeholder="Low at" keyboardType="numeric" value={editLow} onChangeText={setEditLow} />
+                  <TextInput
+                    style={[styles.input, styles.flex]}
+                    placeholder="Category"
+                    placeholderTextColor={colors.muted}
+                    value={editCategory}
+                    onChangeText={setEditCategory}
+                  />
+                  <TextInput
+                    style={[styles.input, styles.unitInput]}
+                    placeholder="Unit"
+                    placeholderTextColor={colors.muted}
+                    value={editUnit}
+                    onChangeText={setEditUnit}
+                  />
                 </View>
                 <View style={styles.row}>
-                  <TextInput style={[styles.input, styles.flex]} placeholder="Barcode" value={editBarcode} onChangeText={setEditBarcode} />
-                  <TextInput style={[styles.input, styles.flex]} placeholder="YYYY-MM-DD" value={editExpiry} onChangeText={setEditExpiry} />
-                  <TextInput style={[styles.input, styles.flex]} placeholder="Warranty mo" keyboardType="numeric" value={editWarranty} onChangeText={setEditWarranty} />
+                  <TextInput
+                    style={[styles.input, styles.flex]}
+                    placeholder="Cost ৳"
+                    placeholderTextColor={colors.muted}
+                    keyboardType="numeric"
+                    value={editCost}
+                    onChangeText={setEditCost}
+                  />
+                  <TextInput
+                    style={[styles.input, styles.flex]}
+                    placeholder="Sell ৳"
+                    placeholderTextColor={colors.muted}
+                    keyboardType="numeric"
+                    value={editSell}
+                    onChangeText={setEditSell}
+                  />
+                  <TextInput
+                    style={[styles.input, styles.flex]}
+                    placeholder="Stock"
+                    placeholderTextColor={colors.muted}
+                    keyboardType="numeric"
+                    value={editStock}
+                    onChangeText={setEditStock}
+                  />
+                  <TextInput
+                    style={[styles.input, styles.flex]}
+                    placeholder="Low at"
+                    placeholderTextColor={colors.muted}
+                    keyboardType="numeric"
+                    value={editLow}
+                    onChangeText={setEditLow}
+                  />
                 </View>
                 <View style={styles.row}>
-                  <Pressable style={[styles.addBtn, styles.flex]} onPress={saveEdit}>
+                  <TextInput
+                    style={[styles.input, styles.flex]}
+                    placeholder="Barcode"
+                    placeholderTextColor={colors.muted}
+                    value={editBarcode}
+                    onChangeText={setEditBarcode}
+                  />
+                  <TextInput
+                    style={[styles.input, styles.flex]}
+                    placeholder="YYYY-MM-DD"
+                    placeholderTextColor={colors.muted}
+                    value={editExpiry}
+                    onChangeText={setEditExpiry}
+                  />
+                  <TextInput
+                    style={[styles.input, styles.flex]}
+                    placeholder="Warranty mo"
+                    placeholderTextColor={colors.muted}
+                    keyboardType="numeric"
+                    value={editWarranty}
+                    onChangeText={setEditWarranty}
+                  />
+                </View>
+                <View style={styles.row}>
+                  <Pressable
+                    style={[styles.addBtn, styles.flex, busy && styles.disabled]}
+                    disabled={busy}
+                    onPress={() => void saveEdit()}
+                  >
                     <Text style={styles.addBtnText}>Save</Text>
                   </Pressable>
                   <Pressable style={[styles.deleteBtn, styles.flex]} onPress={() => confirmDelete(product)}>
@@ -273,6 +581,20 @@ const styles = StyleSheet.create({
   container: { padding: 14, gap: 10 },
   flex: { flex: 1 },
   row: { flexDirection: 'row', gap: 6 },
+  unitInput: { width: 82 },
+  chipStrip: { gap: 6, paddingVertical: 2 },
+  miniChip: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 14, backgroundColor: colors.bg, borderWidth: 1, borderColor: colors.border },
+  miniChipActive: { backgroundColor: colors.brandYellowSoft, borderColor: colors.brandYellowDark },
+  miniChipText: { fontSize: 11, fontWeight: '700', color: colors.muted },
+  miniChipTextActive: { color: colors.ink, fontWeight: '900' },
+  unitChip: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 6, backgroundColor: colors.bg, borderWidth: 1, borderColor: colors.border },
+  unitChipActive: { backgroundColor: colors.ink, borderColor: colors.ink },
+  unitChipText: { fontSize: 11, fontWeight: '700', color: colors.ink },
+  unitChipTextActive: { color: colors.brandYellow, fontWeight: '900' },
+  filterChip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
+  filterChipActive: { backgroundColor: colors.ink, borderColor: colors.ink },
+  filterChipText: { fontSize: 12, fontWeight: '700', color: colors.muted },
+  filterChipTextActive: { color: colors.brandYellow, fontWeight: '900' },
   banner: { backgroundColor: colors.ink, padding: 14, borderRadius: 12, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   bannerLabel: { color: '#D1D5DB', fontSize: 13, fontWeight: '600' },
   bannerValue: { color: colors.brandYellow, fontSize: 18, fontWeight: '900' },
@@ -285,6 +607,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 8,
     backgroundColor: colors.bg,
+    color: colors.ink,
   },
   addBtn: { backgroundColor: colors.brandYellow, paddingVertical: 10, borderRadius: 8, alignItems: 'center' },
   addBtnText: { color: colors.ink, fontWeight: '800' },
@@ -316,6 +639,8 @@ const styles = StyleSheet.create({
   reorderCard: { backgroundColor: colors.warningSoft, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: '#FDE68A', gap: 6 },
   reorderTitle: { fontSize: 13, fontWeight: '900', color: colors.ink },
   reorderItem: { fontSize: 12, color: colors.ink },
+  reorderMore: { fontSize: 11, fontWeight: '700', color: colors.warning },
   restockAllBtn: { backgroundColor: colors.ink, paddingVertical: 10, borderRadius: 8, alignItems: 'center' },
   restockAllText: { color: colors.brandYellow, fontWeight: '900', fontSize: 12 },
+  disabled: { opacity: 0.45 },
 });

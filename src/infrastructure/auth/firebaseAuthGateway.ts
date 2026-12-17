@@ -36,6 +36,13 @@ function mapFirebaseError(err: unknown): Error {
       return new Error('Sign-in link is invalid or expired.');
     case 'auth/operation-not-allowed':
       return new Error('Enable Email/Password & Email link in Firebase Console first.');
+    case 'auth/too-many-requests':
+      return new Error('Too many attempts. Please wait a few minutes and try again.');
+    case 'auth/user-disabled':
+      return new Error('This account has been disabled.');
+    case 'auth/unauthorized-continue-uri':
+    case 'auth/invalid-continue-uri':
+      return new Error('Email sign-in link domain is not authorized in Firebase Console.');
     case 'auth/network-request-failed':
       return new Error('Network error. Check your internet connection.');
     default:
@@ -110,6 +117,10 @@ export class FirebaseAuthGateway implements AuthGateway {
   }
 
   async signOut(): Promise<void> {
-    await signOut(getFirebaseAuth());
+    try {
+      await signOut(getFirebaseAuth());
+    } catch (err) {
+      throw mapFirebaseError(err);
+    }
   }
 }

@@ -6,6 +6,7 @@ export type ContactType = 'customer' | 'supplier';
 export type ExpenseCategory = 'rent' | 'utility' | 'transport' | 'salary' | 'other';
 export type Period = 'today' | 'week' | 'month' | 'all';
 export type StaffRole = 'owner' | 'manager' | 'sales';
+export type WalletBalances = Record<PaymentMethod, number>;
 
 export interface ShopProfile {
   shopName: string;
@@ -13,6 +14,7 @@ export interface ShopProfile {
   phone: string;
   businessType?: string;
   dailySalesTarget?: number;
+  ownerPin?: string;
 }
 
 export interface Product {
@@ -20,6 +22,7 @@ export interface Product {
   name: string;
   sku: string;
   category: string;
+  unit?: string;
   costPrice: number;
   sellPrice: number;
   stock: number;
@@ -32,6 +35,7 @@ export interface Product {
 export interface SaleItem {
   productId: string;
   productName: string;
+  unit?: string;
   quantity: number;
   unitPrice: number;
   unitCost: number;
@@ -64,6 +68,7 @@ export interface Purchase {
   unitCost: number;
   totalCost: number;
   paidAmount: number;
+  paymentMethod?: PaymentMethod;
   createdAt: string;
 }
 
@@ -77,12 +82,23 @@ export interface Due {
   updatedAt: string;
 }
 
+export interface ManualDue {
+  id: string;
+  partyName: string;
+  phone: string;
+  type: ContactType;
+  amount: number;
+  note?: string;
+  createdAt: string;
+}
+
 export interface DuePayment {
   id: string;
   dueId: string;
   partyName: string;
   type: ContactType;
   amount: number;
+  paymentMethod?: PaymentMethod;
   createdAt: string;
 }
 
@@ -91,6 +107,7 @@ export interface Expense {
   title: string;
   category: ExpenseCategory;
   amount: number;
+  paymentMethod?: PaymentMethod;
   createdAt: string;
 }
 
@@ -106,6 +123,7 @@ export interface CashAdjustment {
   id: string;
   direction: 'in' | 'out';
   amount: number;
+  paymentMethod?: PaymentMethod;
   note: string;
   createdAt: string;
 }
@@ -113,6 +131,7 @@ export interface CashAdjustment {
 export interface EmiPayment {
   id: string;
   amount: number;
+  paymentMethod?: PaymentMethod;
   paidAt: string;
 }
 
@@ -123,6 +142,7 @@ export interface EmiPlan {
   itemName: string;
   totalAmount: number;
   downPayment: number;
+  downPaymentMethod?: PaymentMethod;
   installmentCount: number;
   paidCount: number;
   installmentAmount: number;
@@ -180,6 +200,7 @@ export interface KhataSnapshot {
   sales: Sale[];
   purchases: Purchase[];
   dues: Due[];
+  manualDues?: ManualDue[];
   duePayments: DuePayment[];
   expenses: Expense[];
   contacts: Contact[];
@@ -196,6 +217,7 @@ export interface CashEntry {
   label: string;
   direction: 'in' | 'out';
   amount: number;
+  paymentMethod: PaymentMethod;
   createdAt: string;
 }
 
@@ -225,6 +247,8 @@ export interface DashboardSummary {
   expiredCount: number;
   activeEmiRemaining: number;
   drawerCash: number;
+  walletBalances: WalletBalances;
+  totalLiquidBalance: number;
   pendingNotesCount: number;
   urgentNotesCount: number;
 }

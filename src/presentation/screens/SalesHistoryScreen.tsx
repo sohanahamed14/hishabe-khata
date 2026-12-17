@@ -1,16 +1,19 @@
 import React from 'react';
-import { Alert, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { buildReceiptText, describeSale, formatDate, formatTaka } from '../../domain/calculations';
 import type { Sale, ShopProfile } from '../../domain/types';
+import { shareText } from '../contactActions';
 import { colors } from '../theme';
 
 interface Props {
   shop: ShopProfile;
   sales: Sale[];
+  canVoid?: boolean;
   onVoid: (saleId: string) => Promise<boolean>;
+  onError: (msg: string) => void;
 }
 
-export function SalesHistoryScreen({ shop, sales, onVoid }: Props) {
+export function SalesHistoryScreen({ shop, sales, canVoid = true, onVoid, onError }: Props) {
   const confirmVoid = (sale: Sale) => {
     Alert.alert(
       'Void this sale?',
@@ -57,11 +60,11 @@ export function SalesHistoryScreen({ shop, sales, onVoid }: Props) {
           <View style={styles.actions}>
             <Pressable
               style={styles.shareBtn}
-              onPress={() => void Share.share({ message: buildReceiptText(sale, shop) })}
+              onPress={() => void shareText(buildReceiptText(sale, shop), onError)}
             >
               <Text style={styles.shareText}>Receipt</Text>
             </Pressable>
-            {!sale.voided && (
+            {canVoid && !sale.voided && (
               <Pressable style={styles.voidBtn} onPress={() => confirmVoid(sale)}>
                 <Text style={styles.voidText}>Void</Text>
               </Pressable>

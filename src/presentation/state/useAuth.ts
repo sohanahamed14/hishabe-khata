@@ -1,6 +1,6 @@
 // LAYER 4: PRESENTATION (STATE ADAPTER) — Connects Auth UI & Deep Links to AuthUseCases.
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Linking } from 'react-native';
 import type { AuthUseCases } from '../../application/authUseCases';
 import type { AuthUser } from '../../domain/auth';
@@ -14,6 +14,8 @@ export function useAuth(authUseCases: AuthUseCases) {
   const [notice, setNotice] = useState<string | null>(null);
   const [pendingEmail, setPendingEmail] = useState('');
   const [demoLink, setDemoLink] = useState<string | null>(null);
+  const userRef = useRef<AuthUser | null>(null);
+  userRef.current = user;
 
   const completeEmailLink = useCallback(
     async (linkUrl: string, emailOverride?: string) => {
@@ -37,10 +39,16 @@ export function useAuth(authUseCases: AuthUseCases) {
   );
 
   useEffect(() => {
-    const unsubscribe = authUseCases.subscribe((nextUser) => {
-      setUser(nextUser);
+    let unsubscribe = () => {};
+    try {
+      unsubscribe = authUseCases.subscribe((nextUser) => {
+        setUser(nextUser);
+        setLoading(false);
+      });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Authentication initialization failed.');
       setLoading(false);
-    });
+    }
     authUseCases
       .getPendingEmail()
       .then((email) => {
@@ -52,7 +60,7 @@ export function useAuth(authUseCases: AuthUseCases) {
 
   useEffect(() => {
     const handleIncomingUrl = (url: string | null | undefined) => {
-      if (url && authUseCases.isEmailSignInLink(url)) {
+      if (url && !userRef.current && authUseCases.isEmailSignInLink(url)) {
         void completeEmailLink(url);
       }
     };

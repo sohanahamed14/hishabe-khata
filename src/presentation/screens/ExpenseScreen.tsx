@@ -1,30 +1,47 @@
 import React, { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { AddExpenseInput } from '../../application/useCases';
-import { formatTaka } from '../../domain/calculations';
-import type { Expense, ExpenseCategory } from '../../domain/types';
+import { formatDate, formatTaka } from '../../domain/calculations';
+import type { Expense, ExpenseCategory, PaymentMethod } from '../../domain/types';
+import { MethodChips } from '../components/MethodChips';
+import { parseNumberInput } from '../contactActions';
 import { colors } from '../theme';
 
 interface Props {
   expenses: Expense[];
+  busy?: boolean;
   onAddExpense: (input: AddExpenseInput) => Promise<boolean>;
   onDeleteExpense: (expenseId: string) => Promise<boolean>;
+  onError: (msg: string) => void;
 }
 
 const CATEGORIES: ExpenseCategory[] = ['rent', 'utility', 'transport', 'salary', 'other'];
 
-export function ExpenseScreen({ expenses, onAddExpense, onDeleteExpense }: Props) {
+export function ExpenseScreen({
+  expenses,
+  busy = false,
+  onAddExpense,
+  onDeleteExpense,
+  onError,
+}: Props) {
   const [title, setTitle] = useState('');
   const [amount, setAmount] = useState('');
   const [category, setCategory] = useState<ExpenseCategory>('utility');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
 
   const total = expenses.reduce((sum, e) => sum + e.amount, 0);
 
   const handleAdd = async () => {
+    const parsedAmt = parseNumberInput(amount);
+    if (!Number.isFinite(parsedAmt) || parsedAmt <= 0) {
+      onError('Enter a valid positive expense amount.');
+      return;
+    }
     const ok = await onAddExpense({
       title,
       category,
-      amount: Number(amount) || 0,
+      amount: parsedAmt,
+      paymentMethod,
     });
     if (ok) {
       setTitle('');
@@ -33,7 +50,7 @@ export function ExpenseScreen({ expenses, onAddExpense, onDeleteExpense }: Props
   };
 
   return (
-    <ScrollView contentContainerStyle={styles.container}>
+    <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
       <View style={styles.banner}>
         <Text style={styles.bannerLabel}>Total Expenses</Text>
         <Text style={styles.bannerValue}>{formatTaka(total)}</Text>
@@ -57,18 +74,26 @@ export function ExpenseScreen({ expenses, onAddExpense, onDeleteExpense }: Props
         <TextInput
           style={styles.input}
           placeholder="Expense Title (e.g. Van Fare)"
+          placeholderTextColor={colors.muted}
           value={title}
           onChangeText={setTitle}
         />
         <TextInput
           style={styles.input}
           placeholder="Amount (৳)"
+          placeholderTextColor={colors.muted}
           keyboardType="numeric"
           value={amount}
           onChangeText={setAmount}
         />
-        <Pressable style={styles.btn} onPress={handleAdd}>
-          <Text style={styles.btnText}>+ Save Expense</Text>
+        <Text style={styles.label}>Paid From Wallet</Text>
+        <MethodChips value={paymentMethod} onChange={setPaymentMethod} />
+        <Pressable
+          style={[styles.btn, busy && styles.disabled]}
+          disabled={busy}
+          onPress={() => void handleAdd()}
+        >
+          <Text style={styles.btnText}>{busy ? 'Saving…' : '+ Save Expense'}</Text>
         </Pressable>
       </View>
 
@@ -77,10 +102,17 @@ export function ExpenseScreen({ expenses, onAddExpense, onDeleteExpense }: Props
         <View key={exp.id} style={styles.rowCard}>
           <View style={styles.flex}>
             <Text style={styles.rowTitle}>{exp.title}</Text>
-            <Text style={styles.rowSub}>{exp.category.toUpperCase()}</Text>
+            <Text style={styles.rowSub}>
+              {exp.category.toUpperCase()} • {(exp.paymentMethod ?? 'cash').toUpperCase()} •{' '}
+              {formatDate(exp.createdAt)}
+            </Text>
           </View>
           <Text style={styles.rowAmount}>-{formatTaka(exp.amount)}</Text>
-          <Pressable style={styles.trashBtn} onPress={() => void onDeleteExpense(exp.id)}>
+          <Pressable
+            style={styles.trashBtn}
+            disabled={busy}
+            onPress={() => void onDeleteExpense(exp.id)}
+          >
             <Text style={styles.trashText}>Trash</Text>
           </Pressable>
         </View>
@@ -129,6 +161,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 9,
     backgroundColor: colors.bg,
+    color: colors.ink,
   },
   btn: {
     backgroundColor: colors.brandYellow,
@@ -153,4 +186,5 @@ const styles = StyleSheet.create({
   rowAmount: { fontSize: 15, fontWeight: '800', color: colors.danger },
   trashBtn: { backgroundColor: colors.dangerSoft, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 },
   trashText: { color: colors.danger, fontSize: 11, fontWeight: '800' },
+  disabled: { opacity: 0.45 },
 });

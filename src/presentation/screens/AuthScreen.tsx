@@ -1,5 +1,15 @@
-import React, { useEffect, useState } from 'react';
-import { Pressable, SafeAreaView, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Platform,
+  Pressable,
+  SafeAreaView,
+  ScrollView,
+  StatusBar as RNStatusBar,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import type { AuthMode } from '../../domain/auth';
 import { colors } from '../theme';
 
@@ -44,11 +54,14 @@ export function AuthScreen({
   const [confirm, setConfirm] = useState('');
   const [linkUrl, setLinkUrl] = useState('');
 
+  const lastSyncedPendingRef = useRef('');
+
   useEffect(() => {
-    if (pendingEmail && !email) {
-      setEmail(pendingEmail);
+    if (pendingEmail && pendingEmail !== lastSyncedPendingRef.current) {
+      lastSyncedPendingRef.current = pendingEmail;
+      setEmail((prev) => (prev.trim() ? prev : pendingEmail));
     }
-  }, [pendingEmail, email]);
+  }, [pendingEmail]);
 
   const switchTab = (next: AuthTab) => {
     setTab(next);
@@ -103,6 +116,7 @@ export function AuthScreen({
           <TextInput
             style={styles.input}
             placeholder="you@example.com"
+            placeholderTextColor={colors.muted}
             autoCapitalize="none"
             autoCorrect={false}
             keyboardType="email-address"
@@ -116,6 +130,7 @@ export function AuthScreen({
               <TextInput
                 style={styles.input}
                 placeholder="Enter password"
+                placeholderTextColor={colors.muted}
                 secureTextEntry
                 value={password}
                 onChangeText={setPassword}
@@ -139,6 +154,7 @@ export function AuthScreen({
               <TextInput
                 style={styles.input}
                 placeholder="Create password"
+                placeholderTextColor={colors.muted}
                 secureTextEntry
                 value={password}
                 onChangeText={setPassword}
@@ -147,6 +163,7 @@ export function AuthScreen({
               <TextInput
                 style={styles.input}
                 placeholder="Repeat password"
+                placeholderTextColor={colors.muted}
                 secureTextEntry
                 value={confirm}
                 onChangeText={setConfirm}
@@ -187,6 +204,7 @@ export function AuthScreen({
                   <TextInput
                     style={styles.input}
                     placeholder="hishabekhata://auth/email-link?..."
+                    placeholderTextColor={colors.muted}
                     autoCapitalize="none"
                     autoCorrect={false}
                     value={linkUrl}
@@ -229,9 +247,11 @@ function TabButton({
   );
 }
 
+const androidTopInset = Platform.OS === 'android' ? (RNStatusBar.currentHeight ?? 0) : 0;
+
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.bg },
-  scroll: { flexGrow: 1, paddingBottom: 28 },
+  safe: { flex: 1, backgroundColor: colors.brandYellow, paddingTop: androidTopInset },
+  scroll: { flexGrow: 1, paddingBottom: 28, backgroundColor: colors.bg },
   yellowHeader: {
     backgroundColor: colors.brandYellow,
     paddingHorizontal: 18,

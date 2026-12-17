@@ -46,7 +46,7 @@ export function HomeScreen({ lang, activeRole, dailySalesTarget, summary, sales,
     ownerOnly?: boolean;
   }[] = [
     { key: 'sell', label: t.sell, badge: 'POS', bg: colors.brandYellowSoft, fg: colors.ink },
-    { key: 'buy', label: t.buy, badge: 'BUY', bg: colors.blueSoft, fg: colors.blue },
+    { key: 'buy', label: t.buy, badge: 'BUY', bg: colors.blueSoft, fg: colors.blue, ownerOnly: true },
     { key: 'due', label: t.dueBook, badge: 'BAKI', bg: colors.dangerSoft, fg: colors.danger },
     { key: 'stock', label: t.stock, badge: 'STK', bg: colors.successSoft, fg: colors.success },
     { key: 'cashBox', label: t.cashBox, badge: 'CASH', bg: colors.successSoft, fg: colors.success },
@@ -111,7 +111,7 @@ export function HomeScreen({ lang, activeRole, dailySalesTarget, summary, sales,
                 style={[
                   styles.goalFill,
                   {
-                    width: `${Math.max(4, targetPct)}%`,
+                    width: targetPct === 0 ? '0%' : `${Math.max(4, targetPct)}%`,
                     backgroundColor: targetPct >= 100 ? colors.success : colors.brandYellowDark,
                   },
                 ]}
@@ -162,9 +162,11 @@ export function HomeScreen({ lang, activeRole, dailySalesTarget, summary, sales,
           <Pressable style={styles.primaryCta} onPress={() => onNavigate('sell')}>
             <Text style={styles.primaryCtaText}>+ {t.sell} (POS)</Text>
           </Pressable>
-          <Pressable style={styles.secondaryCta} onPress={() => onNavigate('buy')}>
-            <Text style={styles.secondaryCtaText}>+ {t.buy}</Text>
-          </Pressable>
+          {!isSalesOnly && (
+            <Pressable style={styles.secondaryCta} onPress={() => onNavigate('buy')}>
+              <Text style={styles.secondaryCtaText}>+ {t.buy}</Text>
+            </Pressable>
+          )}
         </View>
 
         <Text style={styles.sectionTitle}>{t.recentActivity}</Text>
