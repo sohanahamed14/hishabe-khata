@@ -288,6 +288,13 @@ export function PosScreen({
               </Text>
             </Pressable>
           )}
+          {products.length === 0 && (
+            <View style={styles.card}>
+              <Text style={styles.productMeta}>
+                No products in Stock yet. Add products in Stock or switch to Quick Tally.
+              </Text>
+            </View>
+          )}
           {visible.map((product) => {
             const out = product.stock <= 0;
             return (

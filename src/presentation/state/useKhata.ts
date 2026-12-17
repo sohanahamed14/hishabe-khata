@@ -28,7 +28,22 @@ export function useKhata(useCases: KhataUseCases) {
   const [lastSale, setLastSale] = useState<Sale | null>(null);
 
   useEffect(() => {
-    useCases.getSnapshot().then(setSnapshot).catch((e: Error) => setError(e.message));
+    let cancelled = false;
+    setSnapshot(null);
+    setLastSale(null);
+    setError(null);
+    setNotice(null);
+    useCases
+      .getSnapshot()
+      .then((next) => {
+        if (!cancelled) setSnapshot(next);
+      })
+      .catch((e: Error) => {
+        if (!cancelled) setError(e.message);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [useCases]);
 
   const runAction = useCallback(

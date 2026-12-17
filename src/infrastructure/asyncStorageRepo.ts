@@ -1,21 +1,21 @@
-// LAYER 3: INFRASTRUCTURE (ADAPTER) — Persists data on the device (works fully offline).
+// LAYER 3: INFRASTRUCTURE (ADAPTER) — Persists data on the device per account (works fully offline).
 // Swapped in by App.tsx; Domain and Application layers did not change at all.
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { KhataRepository } from '../domain/repositories';
 import type { KhataSnapshot } from '../domain/types';
 
-const STORAGE_KEY = 'hishabe_khata_snapshot_v2';
-
 export class AsyncStorageKhataRepository implements KhataRepository {
   private readonly createInitial: () => KhataSnapshot;
+  private readonly storageKey: string;
 
-  constructor(createInitial: () => KhataSnapshot) {
+  constructor(createInitial: () => KhataSnapshot, storageKey = 'hishabe_khata_guest_v1') {
     this.createInitial = createInitial;
+    this.storageKey = storageKey;
   }
 
   async load(): Promise<KhataSnapshot> {
-    const raw = await AsyncStorage.getItem(STORAGE_KEY);
+    const raw = await AsyncStorage.getItem(this.storageKey);
     if (raw) {
       try {
         const parsed = JSON.parse(raw) as Partial<KhataSnapshot>;
@@ -33,7 +33,7 @@ export class AsyncStorageKhataRepository implements KhataRepository {
         };
       } catch {
         // Keep the unreadable bytes instead of silently destroying them.
-        await AsyncStorage.setItem(`${STORAGE_KEY}_corrupt`, raw);
+        await AsyncStorage.setItem(`${this.storageKey}_corrupt`, raw);
       }
     }
     const initial = this.createInitial();
@@ -42,6 +42,6 @@ export class AsyncStorageKhataRepository implements KhataRepository {
   }
 
   async save(snapshot: KhataSnapshot): Promise<void> {
-    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
+    await AsyncStorage.setItem(this.storageKey, JSON.stringify(snapshot));
   }
 }

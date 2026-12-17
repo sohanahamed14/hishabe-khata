@@ -13,9 +13,9 @@ interface Props {
 
 export function BuyScreen({ products, purchases, onRecordPurchase }: Props) {
   const [productId, setProductId] = useState(products[0]?.id ?? '');
-  const [supplierName, setSupplierName] = useState('Dhaka Rice Mill');
-  const [qty, setQty] = useState('5');
-  const [unitCost, setUnitCost] = useState(String(products[0]?.costPrice ?? 100));
+  const [supplierName, setSupplierName] = useState('');
+  const [qty, setQty] = useState('');
+  const [unitCost, setUnitCost] = useState(products[0] ? String(products[0].costPrice) : '');
   const [paidAmount, setPaidAmount] = useState('');
 
   const selected = products.find((p) => p.id === productId) ?? products[0];
@@ -41,23 +41,29 @@ export function BuyScreen({ products, purchases, onRecordPurchase }: Props) {
       <Text style={styles.sectionTitle}>Buy / Purchase Book</Text>
       <View style={styles.card}>
         <Text style={styles.label}>Select Product</Text>
-        <View style={styles.chipWrap}>
-          {products.map((p) => {
-            const active = selected?.id === p.id;
-            return (
-              <Pressable
-                key={p.id}
-                style={[styles.chip, active && styles.chipActive]}
-                onPress={() => {
-                  setProductId(p.id);
-                  setUnitCost(String(p.costPrice));
-                }}
-              >
-                <Text style={[styles.chipText, active && styles.chipTextActive]}>{p.name}</Text>
-              </Pressable>
-            );
-          })}
-        </View>
+        {products.length === 0 ? (
+          <Text style={styles.emptyText}>
+            No products in Stock yet. Add a product in Stock first.
+          </Text>
+        ) : (
+          <View style={styles.chipWrap}>
+            {products.map((p) => {
+              const active = selected?.id === p.id;
+              return (
+                <Pressable
+                  key={p.id}
+                  style={[styles.chip, active && styles.chipActive]}
+                  onPress={() => {
+                    setProductId(p.id);
+                    setUnitCost(String(p.costPrice));
+                  }}
+                >
+                  <Text style={[styles.chipText, active && styles.chipTextActive]}>{p.name}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        )}
 
         <TextInput
           style={styles.input}
@@ -89,12 +95,21 @@ export function BuyScreen({ products, purchases, onRecordPurchase }: Props) {
           onChangeText={setPaidAmount}
         />
 
-        <Pressable style={styles.btn} onPress={handleSave}>
+        <Pressable
+          style={[styles.btn, products.length === 0 && styles.disabled]}
+          disabled={products.length === 0}
+          onPress={handleSave}
+        >
           <Text style={styles.btnText}>Save Purchase ({formatTaka(totalCost)})</Text>
         </Pressable>
       </View>
 
       <Text style={styles.sectionTitle}>Purchase History ({purchases.length})</Text>
+      {purchases.length === 0 && (
+        <View style={styles.historyCard}>
+          <Text style={styles.emptyText}>No purchases yet.</Text>
+        </View>
+      )}
       {purchases.map((pur) => (
         <View key={pur.id} style={styles.historyCard}>
           <View>
@@ -166,4 +181,6 @@ const styles = StyleSheet.create({
   histTitle: { fontSize: 14, fontWeight: '700', color: colors.ink },
   histSub: { fontSize: 12, color: colors.muted, marginTop: 2 },
   histAmount: { fontSize: 15, fontWeight: '800', color: colors.blue },
+  emptyText: { fontSize: 12, color: colors.muted },
+  disabled: { opacity: 0.45 },
 });

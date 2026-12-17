@@ -10,6 +10,32 @@ function dateDaysFromNow(days: number): string {
   return new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
 }
 
+export function createEmptySnapshot(ownerEmail?: string | null): KhataSnapshot {
+  const ownerName = ownerEmail?.split('@')[0]?.trim() || 'Owner';
+  return {
+    shop: {
+      shopName: 'Hishabe Khata',
+      ownerName,
+      phone: '',
+      businessType: '',
+      dailySalesTarget: 0,
+    },
+    products: [],
+    sales: [],
+    purchases: [],
+    dues: [],
+    duePayments: [],
+    expenses: [],
+    contacts: [],
+    openingCash: 0,
+    cashAdjustments: [],
+    emiPlans: [],
+    staff: [],
+    trash: [],
+    notes: [],
+  };
+}
+
 export function createSeedSnapshot(): KhataSnapshot {
   const todayKey = new Date().toISOString().slice(0, 10);
   return {

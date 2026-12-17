@@ -19,7 +19,7 @@ import {
   topProducts,
 } from '../src/domain/calculations.ts';
 import { InMemoryKhataRepository } from '../src/infrastructure/inMemoryRepo.ts';
-import { createSeedSnapshot } from '../src/infrastructure/seed.ts';
+import { createEmptySnapshot, createSeedSnapshot } from '../src/infrastructure/seed.ts';
 
 function setup() {
   const repo = new InMemoryKhataRepository(createSeedSnapshot());
@@ -368,4 +368,55 @@ test('buildSalesCsv & buildStockCsv format valid CSV output', () => {
   const stockCsv = buildStockCsv(snapshot);
   assert.match(stockCsv, /^SKU,Barcode,Name,/);
   assert.match(stockCsv, /8901001/);
+});
+
+test('createEmptySnapshot starts completely blank with zero totals', () => {
+  const empty = createEmptySnapshot('newshop@gmail.com');
+  assert.equal(empty.shop.ownerName, 'newshop');
+  assert.equal(empty.products.length, 0);
+  assert.equal(empty.sales.length, 0);
+  assert.equal(empty.purchases.length, 0);
+  assert.equal(empty.dues.length, 0);
+  assert.equal(empty.duePayments.length, 0);
+  assert.equal(empty.expenses.length, 0);
+  assert.equal(empty.contacts.length, 0);
+  assert.equal(empty.openingCash, 0);
+  assert.equal(empty.cashAdjustments.length, 0);
+  assert.equal(empty.emiPlans.length, 0);
+  assert.equal(empty.staff.length, 0);
+  assert.equal(empty.trash.length, 0);
+  assert.equal(empty.notes.length, 0);
+
+  const summary = computeDashboardSummary(empty, 'all');
+  assert.equal(summary.totalSales, 0);
+  assert.equal(summary.drawerCash, 0);
+  assert.equal(summary.customerDue, 0);
+  assert.equal(summary.netProfit, 0);
+});
+
+test('per-account repositories keep new accounts completely isolated', async () => {
+  const userA = createKhataUseCases(
+    new InMemoryKhataRepository(createEmptySnapshot('alice@shop.com'))
+  );
+  const userB = createKhataUseCases(
+    new InMemoryKhataRepository(createEmptySnapshot('bob@shop.com'))
+  );
+
+  await userA.addProduct({
+    name: 'Tea',
+    category: 'Beverage',
+    costPrice: 50,
+    sellPrice: 80,
+    stock: 10,
+  });
+  await userA.recordQuickSale({
+    amount: 200,
+    paidAmount: 200,
+    paymentMethod: 'cash',
+  });
+
+  const snapB = await userB.getSnapshot();
+  assert.equal(snapB.products.length, 0);
+  assert.equal(snapB.sales.length, 0);
+  assert.equal(computeDashboardSummary(snapB, 'all').totalSales, 0);
 });

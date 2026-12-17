@@ -25,6 +25,11 @@ export function SalesHistoryScreen({ shop, sales, onVoid }: Props) {
   return (
     <ScrollView contentContainerStyle={styles.container}>
       <Text style={styles.sectionTitle}>Sales History ({sales.length})</Text>
+      {sales.length === 0 && (
+        <View style={styles.card}>
+          <Text style={styles.meta}>No sales recorded yet.</Text>
+        </View>
+      )}
       {sales.map((sale) => (
         <View key={sale.id} style={[styles.card, sale.voided && styles.cardVoided]}>
           <View style={styles.top}>

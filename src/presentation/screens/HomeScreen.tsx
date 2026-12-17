@@ -168,6 +168,13 @@ export function HomeScreen({ lang, activeRole, dailySalesTarget, summary, sales,
         </View>
 
         <Text style={styles.sectionTitle}>{t.recentActivity}</Text>
+        {recent.length === 0 && (
+          <View style={styles.saleRow}>
+            <Text style={styles.saleMeta}>
+              No sales yet. Tap + Sell (POS) to record your first sale.
+            </Text>
+          </View>
+        )}
         {recent.map((sale) => (
           <View key={sale.id} style={styles.saleRow}>
             <View style={styles.saleInfo}>

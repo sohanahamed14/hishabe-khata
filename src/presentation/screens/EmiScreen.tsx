@@ -107,6 +107,11 @@ export function EmiScreen({
       </View>
 
       <Text style={styles.sectionTitle}>EMI Plans ({plans.length})</Text>
+      {plans.length === 0 && (
+        <View style={styles.planCard}>
+          <Text style={styles.planMeta}>No EMI plans yet.</Text>
+        </View>
+      )}
       {plans.map((plan) => {
         const remaining = getEmiRemaining(plan);
         const nextDue = getNextEmiDueDate(plan);

@@ -127,6 +127,11 @@ export function StaffScreen({
           </View>
 
           <Text style={styles.sectionTitle}>Team ({staff.length})</Text>
+          {staff.length === 0 && (
+            <View style={styles.memberCard}>
+              <Text style={styles.hint}>No staff added yet.</Text>
+            </View>
+          )}
           {staff.map((member) => {
             const presentToday = member.attendanceDates.includes(todayKey);
             return (

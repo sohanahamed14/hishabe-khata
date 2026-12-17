@@ -11,7 +11,7 @@ import { AsyncPendingEmailStore } from './src/infrastructure/auth/asyncPendingEm
 import { FirebaseAuthGateway } from './src/infrastructure/auth/firebaseAuthGateway';
 import { isFirebaseConfigured } from './src/infrastructure/auth/firebaseConfig';
 import { LocalDemoAuthGateway } from './src/infrastructure/auth/localDemoAuthGateway';
-import { createSeedSnapshot } from './src/infrastructure/seed';
+import { createEmptySnapshot } from './src/infrastructure/seed';
 import { copy, type Lang } from './src/presentation/i18n';
 import { AuthScreen } from './src/presentation/screens/AuthScreen';
 import { BuyScreen } from './src/presentation/screens/BuyScreen';
@@ -48,12 +48,20 @@ export default function App() {
     return createAuthUseCases(gateway, new AsyncPendingEmailStore());
   }, []);
 
+  const auth = useAuth(authUseCases);
+  const storageKey = auth.user
+    ? `hishabe_khata_user_${auth.user.uid}_v1`
+    : 'hishabe_khata_guest_v1';
+  const ownerEmail = auth.user?.email ?? null;
+
   const useCases = useMemo(
-    () => createKhataUseCases(new AsyncStorageKhataRepository(createSeedSnapshot)),
-    []
+    () =>
+      createKhataUseCases(
+        new AsyncStorageKhataRepository(() => createEmptySnapshot(ownerEmail), storageKey)
+      ),
+    [storageKey, ownerEmail]
   );
 
-  const auth = useAuth(authUseCases);
   const khata = useKhata(useCases);
   const { snapshot, todaySummary } = khata;
   const isSalesOnly = activeRole === 'sales';
@@ -103,6 +111,7 @@ export default function App() {
 
   const handleSignOut = async () => {
     setGuestMode(false);
+    setActiveRole('owner');
     setScreen('home');
     await auth.signOut();
   };
@@ -166,7 +175,7 @@ export default function App() {
           <HomeScreen
             lang={lang}
             activeRole={activeRole}
-            dailySalesTarget={snapshot.shop.dailySalesTarget ?? 5000}
+            dailySalesTarget={snapshot.shop.dailySalesTarget ?? 0}
             summary={todaySummary}
             sales={snapshot.sales}
             onNavigate={setScreen}
@@ -275,6 +284,7 @@ export default function App() {
         )}
         {snapshot && screen === 'settings' && !isSalesOnly && (
           <SettingsScreen
+            key={storageKey}
             shop={snapshot.shop}
             trashCount={snapshot.trash.length}
             authUser={auth.user}

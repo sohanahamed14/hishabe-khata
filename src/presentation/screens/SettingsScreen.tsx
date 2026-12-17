@@ -36,7 +36,9 @@ export function SettingsScreen({
   const [ownerName, setOwnerName] = useState(shop.ownerName);
   const [phone, setPhone] = useState(shop.phone);
   const [businessType, setBusinessType] = useState(shop.businessType ?? '');
-  const [dailyTarget, setDailyTarget] = useState(String(shop.dailySalesTarget ?? 5000));
+  const [dailyTarget, setDailyTarget] = useState(
+    shop.dailySalesTarget ? String(shop.dailySalesTarget) : ''
+  );
   const [restoreText, setRestoreText] = useState('');
 
   const exportBackup = async () => {
