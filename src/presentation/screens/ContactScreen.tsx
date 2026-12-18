@@ -7,7 +7,7 @@ import {
   formatDate,
   formatTaka,
 } from '../../domain/calculations';
-import type { Contact, ContactType, KhataSnapshot } from '../../domain/types';
+import type { Contact, ContactType, KhataSnapshot, StaffRole } from '../../domain/types';
 import {
   Badge,
   Button,
@@ -29,6 +29,7 @@ const PAGE_SIZE = 25;
 interface Props {
   lang: Lang;
   snapshot: KhataSnapshot;
+  activeRole?: StaffRole;
   busy?: boolean;
   onAddContact: (input: AddContactInput) => Promise<boolean>;
   onUpdateContact: (input: UpdateContactInput) => Promise<boolean>;
@@ -39,6 +40,7 @@ interface Props {
 export function ContactScreen({
   lang,
   snapshot,
+  activeRole = 'owner',
   busy = false,
   onAddContact,
   onUpdateContact,
@@ -46,6 +48,7 @@ export function ContactScreen({
   onError,
 }: Props) {
   const t = copy[lang];
+  const isSalesOnly = activeRole === 'sales';
   const [filter, setFilter] = useState<ContactType>('customer');
   const [query, setQuery] = useState('');
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
@@ -322,7 +325,7 @@ export function ContactScreen({
             onPress={() => void handleSaveEdit()}
             style={styles.flex}
           />
-          {editing && (
+          {editing && !isSalesOnly && (
             <Button
               label={t.delete}
               tone="danger"

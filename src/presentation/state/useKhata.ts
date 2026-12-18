@@ -13,6 +13,7 @@ import type {
   CashAdjustmentInput,
   CollectDueInput,
   CreateEmiInput,
+  HoldCartInput,
   KhataUseCases,
   QuickSaleInput,
   RecordPurchaseInput,
@@ -204,8 +205,15 @@ export function useKhata(useCases: KhataUseCases, enabled = true) {
         runAction(() => useCases.updateEmiPlan(input), 'EMI plan updated.'),
       deleteEmiPlan: (planId: string) =>
         runAction(() => useCases.deleteEmiPlan(planId), 'EMI plan deleted.'),
-      payEmiInstallment: (planId: string, paymentMethod?: PaymentMethod) =>
-        runAction(() => useCases.payEmiInstallment(planId, paymentMethod), 'EMI installment collected.'),
+      payEmiInstallment: (planId: string, paymentMethod?: PaymentMethod, customAmount?: number) =>
+        runAction(
+          () => useCases.payEmiInstallment(planId, paymentMethod, customAmount),
+          'EMI payment recorded.'
+        ),
+      holdCart: (input: HoldCartInput) =>
+        runAction(() => useCases.holdCart(input), 'Bill put on hold.'),
+      deleteHeldCart: (cartId: string) =>
+        runAction(() => useCases.deleteHeldCart(cartId)),
       addStaff: (input: AddStaffInput) =>
         runAction(() => useCases.addStaff(input), 'Staff member added.'),
       updateStaff: (input: UpdateStaffInput) =>

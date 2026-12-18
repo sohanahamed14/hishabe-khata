@@ -1,8 +1,14 @@
 import React, { useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { CreateEmiInput, UpdateEmiInput } from '../../application/useCases';
-import { formatTaka, getEmiRemaining, getNextEmiDueDate } from '../../domain/calculations';
-import type { Contact, EmiPlan, PaymentMethod } from '../../domain/types';
+import {
+  buildEmiReminderText,
+  formatDate,
+  formatTaka,
+  getEmiRemaining,
+  getNextEmiDueDate,
+} from '../../domain/calculations';
+import type { Contact, EmiPlan, PaymentMethod, StaffRole } from '../../domain/types';
 import { ContactPicker } from '../components/ContactPicker';
 import { MethodChips } from '../components/MethodChips';
 import {
@@ -25,11 +31,16 @@ interface Props {
   contacts: Contact[];
   totalRemaining: number;
   shopName: string;
+  activeRole?: StaffRole;
   busy?: boolean;
   onCreatePlan: (input: CreateEmiInput) => Promise<boolean>;
   onUpdatePlan: (input: UpdateEmiInput) => Promise<boolean>;
   onDeletePlan: (planId: string) => Promise<boolean>;
-  onCollectInstallment: (planId: string, paymentMethod?: PaymentMethod) => Promise<boolean>;
+  onCollectInstallment: (
+    planId: string,
+    paymentMethod?: PaymentMethod,
+    customAmount?: number
+  ) => Promise<boolean>;
   onError: (msg: string) => void;
 }
 
@@ -39,6 +50,7 @@ export function EmiScreen({
   contacts,
   totalRemaining,
   shopName,
+  activeRole = 'owner',
   busy = false,
   onCreatePlan,
   onUpdatePlan,
@@ -47,6 +59,7 @@ export function EmiScreen({
   onError,
 }: Props) {
   const t = copy[lang];
+  const isSalesOnly = activeRole === 'sales';
   const [showCreate, setShowCreate] = useState(plans.length === 0);
   const [customerName, setCustomerName] = useState('');
   const [phone, setPhone] = useState('');
@@ -56,6 +69,8 @@ export function EmiScreen({
   const [downMethod, setDownMethod] = useState<PaymentMethod>('cash');
   const [months, setMonths] = useState('6');
   const [collectMethod, setCollectMethod] = useState<PaymentMethod>('cash');
+  const [customAmounts, setCustomAmounts] = useState<Record<string, string>>({});
+  const [expandedPlanId, setExpandedPlanId] = useState<string | null>(null);
 
   const [editingPlan, setEditingPlan] = useState<EmiPlan | null>(null);
   const [editCustomer, setEditCustomer] = useState('');
@@ -134,13 +149,32 @@ export function EmiScreen({
     );
   };
 
-  const confirmCollect = (plan: EmiPlan, dueNow: number) => {
+  const confirmCollect = (plan: EmiPlan, defaultDue: number, remaining: number) => {
+    const typed = (customAmounts[plan.id] ?? '').trim();
+    const customAmt = typed === '' ? undefined : parseNumberInput(typed);
+    const amount = customAmt === undefined ? defaultDue : customAmt;
+    if (!Number.isFinite(amount) || amount <= 0) {
+      onError('Enter a valid positive installment amount.');
+      return;
+    }
+    if (amount > remaining) {
+      onError(`Cannot exceed remaining balance (${formatTaka(remaining)}).`);
+      return;
+    }
     Alert.alert(
-      `Collect ${formatTaka(dueNow)}?`,
-      `Record installment #${plan.paidCount + 1} (${collectMethod.toUpperCase()}) for ${plan.customerName} (${plan.itemName}).`,
+      `Collect ${formatTaka(amount)}?`,
+      `Record EMI payment (${collectMethod.toUpperCase()}) for ${plan.customerName} (${plan.itemName}).`,
       [
         { text: t.cancel, style: 'cancel' },
-        { text: 'Collect', onPress: () => void onCollectInstallment(plan.id, collectMethod) },
+        {
+          text: 'Collect',
+          onPress: async () => {
+            const ok = await onCollectInstallment(plan.id, collectMethod, customAmt);
+            if (ok && typed !== '') {
+              setCustomAmounts((prev) => ({ ...prev, [plan.id]: '' }));
+            }
+          },
+        },
       ]
     );
   };
@@ -253,7 +287,16 @@ export function EmiScreen({
             100,
             Math.round((plan.paidCount / Math.max(1, plan.installmentCount)) * 100)
           );
-          const reminderMsg = `Dear ${plan.customerName}, your EMI installment of ${formatTaka(nextInstallmentAmt)} for ${plan.itemName} at ${shopName} is due${nextDue ? ` on ${nextDue}` : ''}. Remaining: ${formatTaka(remaining)}.`;
+          const reminderMsg = buildEmiReminderText(
+            plan.customerName,
+            nextInstallmentAmt,
+            plan.itemName,
+            shopName,
+            nextDue,
+            remaining,
+            lang
+          );
+          const showHistory = expandedPlanId === plan.id;
           return (
             <Card key={plan.id}>
               <View style={styles.planTop}>
@@ -286,17 +329,37 @@ export function EmiScreen({
                 />
               </View>
 
-              <View style={styles.row}>
-                {!settled && (
+              {!settled && (
+                <View style={styles.row}>
+                  <Input
+                    style={styles.flex}
+                    placeholder={`Amount (${formatTaka(nextInstallmentAmt)})`}
+                    keyboardType="numeric"
+                    value={customAmounts[plan.id] ?? ''}
+                    onChangeText={(txt) =>
+                      setCustomAmounts((prev) => ({ ...prev, [plan.id]: txt }))
+                    }
+                  />
                   <Button
-                    label={`Collect ${formatTaka(nextInstallmentAmt)}`}
+                    label={`Collect`}
                     tone="dark"
                     compact
                     disabled={busy}
-                    onPress={() => confirmCollect(plan, nextInstallmentAmt)}
-                    style={styles.collectFlex}
+                    onPress={() => confirmCollect(plan, nextInstallmentAmt, remaining)}
+                    style={styles.collectBtn}
                   />
-                )}
+                </View>
+              )}
+
+              <View style={styles.row}>
+                <Pressable
+                  style={styles.histBtn}
+                  onPress={() => setExpandedPlanId(showHistory ? null : plan.id)}
+                >
+                  <Text style={styles.histBtnText}>
+                    {t.paymentHistory} ({plan.payments.length}) {showHistory ? '▲' : '▼'}
+                  </Text>
+                </Pressable>
                 <Pressable style={styles.callBtn} onPress={() => void openCall(plan.phone, onError)}>
                   <Text style={styles.callText}>Call</Text>
                 </Pressable>
@@ -317,6 +380,31 @@ export function EmiScreen({
                   </>
                 )}
               </View>
+
+              {showHistory && (
+                <View style={styles.historyBox}>
+                  {plan.downPayment > 0 && (
+                    <View style={styles.histLine}>
+                      <Text style={styles.planMeta}>
+                        {formatDate(plan.startDate)} • Down ({(plan.downPaymentMethod ?? 'cash').toUpperCase()})
+                      </Text>
+                      <Text style={styles.histAmt}>{formatTaka(plan.downPayment)}</Text>
+                    </View>
+                  )}
+                  {plan.payments.length === 0 ? (
+                    <Text style={styles.planMeta}>No installments collected yet.</Text>
+                  ) : (
+                    plan.payments.map((p, idx) => (
+                      <View key={p.id} style={styles.histLine}>
+                        <Text style={styles.planMeta}>
+                          #{idx + 1} • {formatDate(p.paidAt)} • {(p.paymentMethod ?? 'cash').toUpperCase()}
+                        </Text>
+                        <Text style={styles.histAmt}>{formatTaka(p.amount)}</Text>
+                      </View>
+                    ))
+                  )}
+                </View>
+              )}
             </Card>
           );
         })
@@ -354,7 +442,7 @@ export function EmiScreen({
             onPress={() => void handleSaveEdit()}
             style={styles.flex}
           />
-          {editingPlan && (
+          {editingPlan && !isSalesOnly && (
             <Button
               label={t.delete}
               tone="danger"
@@ -388,7 +476,12 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   progressFill: { height: '100%', borderRadius: 3 },
-  collectFlex: { flex: 2 },
+  collectBtn: { minWidth: 92, paddingVertical: 10 },
+  histBtn: { flex: 1.6, backgroundColor: colors.bg, borderWidth: 1, borderColor: colors.borderStrong, paddingVertical: 9, paddingHorizontal: 6, borderRadius: radius.sm, alignItems: 'center' },
+  histBtnText: { color: colors.ink, fontWeight: '800', fontSize: 11 },
+  historyBox: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 8, gap: 5 },
+  histLine: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  histAmt: { fontSize: 12, fontWeight: '800', color: colors.success },
   callBtn: { flex: 1, backgroundColor: colors.successSoft, paddingVertical: 9, borderRadius: radius.sm, alignItems: 'center' },
   callText: { color: colors.success, fontWeight: '800', fontSize: 12 },
   smsBtn: { flex: 1, backgroundColor: colors.blueSoft, paddingVertical: 9, borderRadius: radius.sm, alignItems: 'center' },

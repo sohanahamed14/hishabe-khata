@@ -1,4 +1,4 @@
-import React, { memo, useEffect, useMemo, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { RecordPurchaseInput } from '../../application/useCases';
 import { formatDate, formatTaka, roundMoney } from '../../domain/calculations';
@@ -173,20 +173,23 @@ export function BuyScreen({
     }
   };
 
-  const confirmUndo = (purchase: Purchase) => {
-    Alert.alert(
-      'Undo Purchase?',
-      `Reverse ${purchase.productName} × ${purchase.quantity} (${formatTaka(purchase.totalCost)}) from ${purchase.supplierName}? Stock and unpaid supplier due will be adjusted.`,
-      [
-        { text: t.cancel, style: 'cancel' },
-        {
-          text: 'Undo Purchase',
-          style: 'destructive',
-          onPress: () => void onVoidPurchase(purchase.id),
-        },
-      ]
-    );
-  };
+  const confirmUndo = useCallback(
+    (purchase: Purchase) => {
+      Alert.alert(
+        'Undo Purchase?',
+        `Reverse ${purchase.productName} × ${purchase.quantity} (${formatTaka(purchase.totalCost)}) from ${purchase.supplierName}? Stock and unpaid supplier due will be adjusted.`,
+        [
+          { text: t.cancel, style: 'cancel' },
+          {
+            text: 'Undo Purchase',
+            style: 'destructive',
+            onPress: () => void onVoidPurchase(purchase.id),
+          },
+        ]
+      );
+    },
+    [t.cancel, onVoidPurchase]
+  );
 
   return (
     <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">

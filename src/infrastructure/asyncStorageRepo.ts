@@ -70,6 +70,7 @@ export class AsyncStorageKhataRepository implements KhataRepository {
             ? p.walletTransfers
             : defaults.walletTransfers ?? [],
           stockLogs: Array.isArray(p.stockLogs) ? p.stockLogs : defaults.stockLogs ?? [],
+          heldCarts: Array.isArray(p.heldCarts) ? p.heldCarts : defaults.heldCarts ?? [],
           emiPlans: Array.isArray(p.emiPlans) ? p.emiPlans : defaults.emiPlans,
           staff: Array.isArray(p.staff) ? p.staff : defaults.staff,
           trash: Array.isArray(p.trash) ? p.trash : [],

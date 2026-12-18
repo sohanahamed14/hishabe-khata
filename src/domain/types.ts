@@ -238,6 +238,22 @@ export interface WalletTransfer {
   createdAt: string;
 }
 
+export interface HeldCartItem {
+  productId: string;
+  quantity: number;
+}
+
+export interface HeldCart {
+  id: string;
+  label: string;
+  items: HeldCartItem[];
+  discount: number;
+  taxPercent?: number;
+  customerName?: string;
+  customerPhone?: string;
+  createdAt: string;
+}
+
 export interface KhataSnapshot {
   shop: ShopProfile;
   products: Product[];
@@ -253,6 +269,7 @@ export interface KhataSnapshot {
   cashAdjustments: CashAdjustment[];
   walletTransfers?: WalletTransfer[];
   stockLogs?: StockLog[];
+  heldCarts?: HeldCart[];
   emiPlans: EmiPlan[];
   staff: StaffMember[];
   trash: TrashItem[];
@@ -272,6 +289,18 @@ export interface TopProduct {
   productName: string;
   quantity: number;
   revenue: number;
+}
+
+export interface MethodBreakdownItem {
+  method: PaymentMethod;
+  amount: number;
+  count: number;
+}
+
+export interface ExpenseBreakdownItem {
+  category: ExpenseCategory;
+  amount: number;
+  count: number;
 }
 
 export interface DashboardSummary {

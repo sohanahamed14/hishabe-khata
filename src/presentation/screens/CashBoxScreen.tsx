@@ -1,8 +1,14 @@
 import React, { memo, useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { CashAdjustmentInput, TransferWalletInput } from '../../application/useCases';
 import { buildCashBook, formatDate, formatTaka, roundMoney } from '../../domain/calculations';
-import type { CashEntry, DashboardSummary, KhataSnapshot, PaymentMethod } from '../../domain/types';
+import type {
+  CashEntry,
+  DashboardSummary,
+  KhataSnapshot,
+  PaymentMethod,
+  StaffRole,
+} from '../../domain/types';
 import { MethodChips } from '../components/MethodChips';
 import {
   Badge,
@@ -34,6 +40,7 @@ interface Props {
   lang: Lang;
   snapshot: KhataSnapshot;
   summary: DashboardSummary;
+  activeRole?: StaffRole;
   busy?: boolean;
   onSetOpeningCash: (amount: number) => Promise<boolean>;
   onAddAdjustment: (input: CashAdjustmentInput) => Promise<boolean>;
@@ -71,6 +78,7 @@ export function CashBoxScreen({
   lang,
   snapshot,
   summary,
+  activeRole = 'owner',
   busy = false,
   onSetOpeningCash,
   onAddAdjustment,
@@ -78,6 +86,7 @@ export function CashBoxScreen({
   onError,
 }: Props) {
   const t = copy[lang];
+  const isSalesOnly = activeRole === 'sales';
   const [openingInput, setOpeningInput] = useState(String(snapshot.openingCash));
   const [direction, setDirection] = useState<'in' | 'out'>('in');
   const [adjMethod, setAdjMethod] = useState<PaymentMethod>('cash');
@@ -107,12 +116,13 @@ export function CashBoxScreen({
     return { allEntries: list, cashIn: roundMoney(inSum), cashOut: roundMoney(outSum) };
   }, [snapshot]);
 
+  const effectiveWalletFilter: WalletFilter = isSalesOnly ? 'cash' : walletFilter;
   const filteredEntries = useMemo(
     () =>
-      walletFilter === 'all'
+      effectiveWalletFilter === 'all'
         ? allEntries
-        : allEntries.filter((e) => e.paymentMethod === walletFilter),
-    [allEntries, walletFilter]
+        : allEntries.filter((e) => e.paymentMethod === effectiveWalletFilter),
+    [allEntries, effectiveWalletFilter]
   );
 
   const shownEntries = filteredEntries.slice(0, visibleCount);
@@ -140,7 +150,7 @@ export function CashBoxScreen({
     const ok = await onAddAdjustment({
       direction,
       amount: val,
-      paymentMethod: adjMethod,
+      paymentMethod: isSalesOnly ? 'cash' : adjMethod,
       note,
     });
     if (ok) {
@@ -185,79 +195,87 @@ export function CashBoxScreen({
         value={formatTaka(summary.drawerCash)}
         sub={`Opening ${formatTaka(snapshot.openingCash)} • In ${formatTaka(cashIn)} • Out ${formatTaka(cashOut)}`}
         right={
-          <View style={styles.totalPill}>
-            <Text style={styles.totalPillLabel}>{t.allWallets}</Text>
-            <Text style={styles.totalPillVal}>{formatTaka(summary.totalLiquidBalance)}</Text>
-          </View>
+          !isSalesOnly ? (
+            <View style={styles.totalPill}>
+              <Text style={styles.totalPillLabel}>{t.allWallets}</Text>
+              <Text style={styles.totalPillVal}>{formatTaka(summary.totalLiquidBalance)}</Text>
+            </View>
+          ) : undefined
         }
       />
 
-      <View style={styles.walletGrid}>
-        <WalletTile label="bKash" value={formatTaka(w.bkash)} color={methodColors.bkash.fg} bg={methodColors.bkash.bg} />
-        <WalletTile label="Nagad" value={formatTaka(w.nagad)} color={methodColors.nagad.fg} bg={methodColors.nagad.bg} />
-        <WalletTile label="Card / Bank" value={formatTaka(w.card)} color={methodColors.card.fg} bg={methodColors.card.bg} />
-        <WalletTile label="Cash Drawer" value={formatTaka(w.cash)} color={methodColors.cash.fg} bg={methodColors.cash.bg} />
-      </View>
+      {!isSalesOnly && (
+        <>
+          <View style={styles.walletGrid}>
+            <WalletTile label="bKash" value={formatTaka(w.bkash)} color={methodColors.bkash.fg} bg={methodColors.bkash.bg} />
+            <WalletTile label="Nagad" value={formatTaka(w.nagad)} color={methodColors.nagad.fg} bg={methodColors.nagad.bg} />
+            <WalletTile label="Card / Bank" value={formatTaka(w.card)} color={methodColors.card.fg} bg={methodColors.card.bg} />
+            <WalletTile label="Cash Drawer" value={formatTaka(w.cash)} color={methodColors.cash.fg} bg={methodColors.cash.bg} />
+          </View>
+
+          <Card>
+            <View style={styles.cardHeader}>
+              <Text style={styles.cardTitle}>{t.transferWallet}</Text>
+              <Button label="⇄ Swap" tone="soft" compact onPress={swapWallets} />
+            </View>
+            <Text style={styles.subLabel}>From Wallet</Text>
+            <MethodChips value={fromMethod} onChange={setFromMethod} />
+            <Text style={styles.subLabel}>To Wallet</Text>
+            <MethodChips value={toMethod} onChange={setToMethod} />
+            <View style={styles.row}>
+              <Input
+                style={styles.flex}
+                placeholder="Amount (৳)"
+                keyboardType="numeric"
+                value={transferAmt}
+                onChangeText={setTransferAmt}
+              />
+              <Input
+                style={styles.flex}
+                placeholder="Note (opt)"
+                value={transferNote}
+                onChangeText={setTransferNote}
+              />
+            </View>
+            <Button
+              label={
+                busy
+                  ? t.loading
+                  : `Transfer ${methodColors[fromMethod].label} → ${methodColors[toMethod].label}`
+              }
+              tone="dark"
+              disabled={busy || fromMethod === toMethod}
+              onPress={() => void handleTransfer()}
+            />
+          </Card>
+
+          <Card>
+            <Text style={styles.cardTitle}>Opening Cash Float</Text>
+            <View style={styles.row}>
+              <Input
+                style={styles.flex}
+                placeholder="Opening Cash (৳)"
+                keyboardType="numeric"
+                value={openingInput}
+                onChangeText={setOpeningInput}
+              />
+              <Button
+                label={t.save}
+                tone="dark"
+                compact
+                disabled={busy}
+                onPress={() => void handleSaveOpening()}
+                style={styles.inlineBtn}
+              />
+            </View>
+          </Card>
+        </>
+      )}
 
       <Card>
-        <View style={styles.cardHeader}>
-          <Text style={styles.cardTitle}>{t.transferWallet}</Text>
-          <Button label="⇄ Swap" tone="soft" compact onPress={swapWallets} />
-        </View>
-        <Text style={styles.subLabel}>From Wallet</Text>
-        <MethodChips value={fromMethod} onChange={setFromMethod} />
-        <Text style={styles.subLabel}>To Wallet</Text>
-        <MethodChips value={toMethod} onChange={setToMethod} />
-        <View style={styles.row}>
-          <Input
-            style={styles.flex}
-            placeholder="Amount (৳)"
-            keyboardType="numeric"
-            value={transferAmt}
-            onChangeText={setTransferAmt}
-          />
-          <Input
-            style={styles.flex}
-            placeholder="Note (opt)"
-            value={transferNote}
-            onChangeText={setTransferNote}
-          />
-        </View>
-        <Button
-          label={
-            busy
-              ? t.loading
-              : `Transfer ${methodColors[fromMethod].label} → ${methodColors[toMethod].label}`
-          }
-          tone="dark"
-          disabled={busy || fromMethod === toMethod}
-          onPress={() => void handleTransfer()}
-        />
-      </Card>
-
-      <Card>
-        <Text style={styles.cardTitle}>Opening Cash Float</Text>
-        <View style={styles.row}>
-          <Input
-            style={styles.flex}
-            placeholder="Opening Cash (৳)"
-            keyboardType="numeric"
-            value={openingInput}
-            onChangeText={setOpeningInput}
-          />
-          <Button
-            label={t.save}
-            tone="dark"
-            compact
-            disabled={busy}
-            onPress={() => void handleSaveOpening()}
-            style={styles.inlineBtn}
-          />
-        </View>
-      </Card>
-
-      <Card>
-        <Text style={styles.cardTitle}>Add Cash / Wallet Entry</Text>
+        <Text style={styles.cardTitle}>
+          {isSalesOnly ? 'Add Cash Drawer Entry' : 'Add Cash / Wallet Entry'}
+        </Text>
         <SegmentedControl
           value={direction}
           onChange={setDirection}
@@ -266,7 +284,7 @@ export function CashBoxScreen({
             { key: 'out', label: '− Money Out' },
           ]}
         />
-        <MethodChips value={adjMethod} onChange={setAdjMethod} />
+        {!isSalesOnly && <MethodChips value={adjMethod} onChange={setAdjMethod} />}
         <View style={styles.row}>
           <Input
             style={styles.flex}
@@ -311,15 +329,20 @@ export function CashBoxScreen({
         )}
       </Card>
 
-      <SectionHeader title="Wallet Ledger" count={filteredEntries.length} />
-      <SegmentedControl
-        value={walletFilter}
-        onChange={(next) => {
-          setWalletFilter(next);
-          setVisibleCount(PAGE_SIZE);
-        }}
-        options={FILTERS}
+      <SectionHeader
+        title={isSalesOnly ? 'Cash Drawer Ledger' : 'Wallet Ledger'}
+        count={filteredEntries.length}
       />
+      {!isSalesOnly && (
+        <SegmentedControl
+          value={walletFilter}
+          onChange={(next) => {
+            setWalletFilter(next);
+            setVisibleCount(PAGE_SIZE);
+          }}
+          options={FILTERS}
+        />
+      )}
 
       {filteredEntries.length === 0 ? (
         <EmptyState icon="💰" title="No entries for this wallet yet" />

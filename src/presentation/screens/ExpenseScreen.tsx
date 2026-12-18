@@ -1,8 +1,8 @@
-import React, { memo, useMemo, useState } from 'react';
+import React, { memo, useCallback, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { AddExpenseInput, UpdateExpenseInput } from '../../application/useCases';
 import { formatDate, formatTaka, roundMoney } from '../../domain/calculations';
-import type { Expense, ExpenseCategory, PaymentMethod } from '../../domain/types';
+import type { Expense, ExpenseCategory, PaymentMethod, StaffRole } from '../../domain/types';
 import { MethodChips } from '../components/MethodChips';
 import {
   Badge,
@@ -26,6 +26,7 @@ const CATEGORIES: ExpenseCategory[] = ['rent', 'utility', 'transport', 'salary',
 interface Props {
   lang: Lang;
   expenses: Expense[];
+  activeRole?: StaffRole;
   busy?: boolean;
   onAddExpense: (input: AddExpenseInput) => Promise<boolean>;
   onUpdateExpense: (input: UpdateExpenseInput) => Promise<boolean>;
@@ -35,11 +36,13 @@ interface Props {
 
 const ExpenseRow = memo(function ExpenseRow({
   expense,
+  canDelete,
   busy,
   onEdit,
   onDelete,
 }: {
   expense: Expense;
+  canDelete: boolean;
   busy: boolean;
   onEdit: (exp: Expense) => void;
   onDelete: (id: string) => void;
@@ -63,9 +66,11 @@ const ExpenseRow = memo(function ExpenseRow({
           <Pressable style={styles.editBtn} disabled={busy} onPress={() => onEdit(expense)}>
             <Text style={styles.editText}>Edit</Text>
           </Pressable>
-          <Pressable style={styles.trashBtn} disabled={busy} onPress={() => onDelete(expense.id)}>
-            <Text style={styles.trashText}>Trash</Text>
-          </Pressable>
+          {canDelete && (
+            <Pressable style={styles.trashBtn} disabled={busy} onPress={() => onDelete(expense.id)}>
+              <Text style={styles.trashText}>Trash</Text>
+            </Pressable>
+          )}
         </View>
       </View>
     </View>
@@ -75,6 +80,7 @@ const ExpenseRow = memo(function ExpenseRow({
 export function ExpenseScreen({
   lang,
   expenses,
+  activeRole = 'owner',
   busy = false,
   onAddExpense,
   onUpdateExpense,
@@ -82,6 +88,7 @@ export function ExpenseScreen({
   onError,
 }: Props) {
   const t = copy[lang];
+  const isSalesOnly = activeRole === 'sales';
   const [title, setTitle] = useState('');
   const [amount, setAmount] = useState('');
   const [category, setCategory] = useState<ExpenseCategory>('utility');
@@ -129,13 +136,15 @@ export function ExpenseScreen({
     }
   };
 
-  const openEdit = (exp: Expense) => {
+  const openEdit = useCallback((exp: Expense) => {
     setEditing(exp);
     setEditTitle(exp.title);
     setEditAmount(String(exp.amount));
     setEditCategory(exp.category);
     setEditMethod(exp.paymentMethod ?? 'cash');
-  };
+  }, []);
+
+  const handleDelete = useCallback((id: string) => void onDeleteExpense(id), [onDeleteExpense]);
 
   const handleSaveEdit = async () => {
     if (!editing) return;
@@ -242,9 +251,10 @@ export function ExpenseScreen({
           <ExpenseRow
             key={exp.id}
             expense={exp}
+            canDelete={!isSalesOnly}
             busy={busy}
             onEdit={openEdit}
-            onDelete={(id) => void onDeleteExpense(id)}
+            onDelete={handleDelete}
           />
         ))
       )}

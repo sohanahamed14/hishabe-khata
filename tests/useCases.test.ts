@@ -6,6 +6,11 @@ import test from 'node:test';
 import { createKhataUseCases } from '../src/application/useCases.ts';
 import {
   buildCashBook,
+  buildDayEndTallyText,
+  buildDueReminderText,
+  buildDuesCsv,
+  buildEmiReminderText,
+  buildExpensesCsv,
   buildPartyLedger,
   buildPartyStatementText,
   buildReceiptText,
@@ -14,9 +19,12 @@ import {
   buildSalesCsv,
   buildStockCsv,
   computeDashboardSummary,
+  computeExpenseBreakdown,
+  computePaymentBreakdown,
   computeWalletBalances,
   formatDate,
   formatTaka,
+  getDaysSince,
   getEmiRemaining,
   getExpiryStatus,
   getNextEmiDueDate,
@@ -1000,4 +1008,254 @@ test('formatTaka uses South Asian grouping and handles fractional qty precision'
 
   const p = 1;
   assert.equal(Math.round((p - 0.3 - 0.2) * 1000) / 1000, 0.5);
+});
+
+test('netProfit deducts stockLoss and voidSale excludes prior return refunds from wallets/summary', async () => {
+  const useCases = createKhataUseCases(
+    new InMemoryKhataRepository(createEmptySnapshot('shop@test.com'))
+  );
+  const added = await useCases.addProduct({
+    name: 'Cooking Oil',
+    category: 'Grocery',
+    unit: 'L',
+    costPrice: 100,
+    sellPrice: 150,
+    stock: 10,
+  });
+  const pid = added.products[0]!.id;
+
+  // Sell 4 (600, profit 200), then lose 1 damaged (cost 100) -> netProfit = 200 - 100 = 100
+  const sold = await useCases.recordSale({
+    items: [{ productId: pid, quantity: 4 }],
+    discount: 0,
+    paidAmount: 600,
+    paymentMethod: 'cash',
+    customerName: 'Nayeem',
+  });
+  const damaged = await useCases.adjustStock({
+    productId: pid,
+    delta: -1,
+    reason: 'damage',
+  });
+  const s1 = computeDashboardSummary(damaged, 'all');
+  assert.equal(s1.grossProfit, 200);
+  assert.equal(s1.stockLoss, 100);
+  assert.equal(s1.netProfit, 100);
+
+  // Partial return 2 units (refund 300 from bKash), then void the sale -> cash=0, bkash=0, returns=0
+  const returned = await useCases.returnSale({
+    saleId: sold.sales[0]!.id,
+    items: [{ productId: pid, quantity: 2 }],
+    paymentMethod: 'bkash',
+  });
+  assert.equal(topProducts(returned, 'all')[0]!.quantity, 2);
+  assert.equal(topProducts(returned, 'all')[0]!.revenue, 300);
+
+  const voided = await useCases.voidSale(sold.sales[0]!.id);
+  const wallets = computeWalletBalances(voided);
+  assert.equal(wallets.cash, 0);
+  assert.equal(wallets.bkash, 0);
+  const s2 = computeDashboardSummary(voided, 'all');
+  assert.equal(s2.totalSales, 0);
+  assert.equal(s2.totalReturns, 0);
+  assert.equal(s2.grossProfit, 0);
+  assert.equal(s2.netProfit, -100); // only the damaged item stock loss remains
+  assert.equal(topProducts(voided, 'all').length, 0);
+});
+
+test('wallet transfers do not inflate cashIn/cashOut and returnSale aggregates duplicate lines', async () => {
+  const useCases = createKhataUseCases(
+    new InMemoryKhataRepository(createEmptySnapshot('shop@test.com'))
+  );
+  await useCases.setOpeningCash(3000);
+  const afterTransfer = await useCases.transferWallet({
+    fromMethod: 'cash',
+    toMethod: 'bkash',
+    amount: 1000,
+  });
+  const summary = computeDashboardSummary(afterTransfer, 'all');
+  assert.equal(summary.cashIn, 0);
+  assert.equal(summary.cashOut, 0);
+  assert.equal(summary.walletBalances.cash, 2000);
+  assert.equal(summary.walletBalances.bkash, 1000);
+
+  const added = await useCases.addProduct({
+    name: 'Soap',
+    category: 'Personal Care',
+    costPrice: 40,
+    sellPrice: 50,
+    stock: 10,
+  });
+  const pid = added.products[0]!.id;
+  const sold = await useCases.recordSale({
+    items: [{ productId: pid, quantity: 3 }],
+    discount: 0,
+    paidAmount: 150,
+    paymentMethod: 'cash',
+  });
+  // Duplicate productId lines summing to 4 (> 3 sold) must be rejected
+  await assert.rejects(
+    () =>
+      useCases.returnSale({
+        saleId: sold.sales[0]!.id,
+        items: [
+          { productId: pid, quantity: 2 },
+          { productId: pid, quantity: 2 },
+        ],
+      }),
+    /Cannot return more than 3/
+  );
+});
+
+test('decimal VAT (7.5%), restockAllLow & direct stock edit logs work cleanly', async () => {
+  const useCases = createKhataUseCases(
+    new InMemoryKhataRepository(createEmptySnapshot('shop@test.com'))
+  );
+  const added = await useCases.addProduct({
+    name: 'Flour',
+    category: 'Grocery',
+    unit: 'kg',
+    costPrice: 50,
+    sellPrice: 100,
+    stock: 2,
+    lowStockThreshold: 5,
+  });
+  const pid = added.products[0]!.id;
+  const sold = await useCases.recordSale({
+    items: [{ productId: pid, quantity: 1 }],
+    discount: 0,
+    taxPercent: 7.5,
+    paidAmount: 107.5,
+    paymentMethod: 'cash',
+  });
+  assert.equal(sold.sales[0]!.taxAmount, 7.5);
+  assert.equal(sold.sales[0]!.totalAmount, 107.5);
+  assert.equal(sold.sales[0]!.dueAmount, 0);
+
+  const quick = await useCases.recordQuickSale({
+    amount: 100,
+    taxPercent: 7.5,
+    paidAmount: 107.5,
+    paymentMethod: 'bkash',
+  });
+  assert.equal(quick.sales[0]!.taxAmount, 7.5);
+
+  const restocked = await useCases.restockAllLow();
+  assert.ok((restocked.stockLogs ?? []).some((l) => l.reason === 'restock' && l.productId === pid));
+
+  const edited = await useCases.updateProduct({
+    id: pid,
+    name: 'Flour',
+    costPrice: 50,
+    sellPrice: 100,
+    stock: 10,
+    lowStockThreshold: 5,
+  });
+  assert.equal(edited.stockLogs![0]!.reason, 'recount');
+});
+
+test('holdCart & deleteHeldCart persist parked carts and validate input', async () => {
+  const useCases = createKhataUseCases(
+    new InMemoryKhataRepository(createEmptySnapshot('shop@test.com'))
+  );
+  await assert.rejects(() => useCases.holdCart({ items: [] }), /at least one item/);
+
+  const held = await useCases.holdCart({
+    items: [{ productId: 'p1', quantity: 2 }],
+    discount: 20,
+    taxPercent: 5,
+    customerName: 'Salma',
+    customerPhone: '01711-000999',
+  });
+  assert.equal(held.heldCarts!.length, 1);
+  assert.equal(held.heldCarts![0]!.label, 'Salma');
+  assert.equal(held.heldCarts![0]!.discount, 20);
+  assert.equal(held.heldCarts![0]!.taxPercent, 5);
+
+  const removed = await useCases.deleteHeldCart(held.heldCarts![0]!.id);
+  assert.equal(removed.heldCarts!.length, 0);
+});
+
+test('flexible EMI custom payment updates remaining balance and paidCount accurately', async () => {
+  const useCases = createKhataUseCases(
+    new InMemoryKhataRepository(createEmptySnapshot('shop@test.com'))
+  );
+  await assert.rejects(
+    () =>
+      useCases.createEmiPlan({
+        customerName: 'A',
+        phone: '',
+        itemName: 'Phone',
+        totalAmount: 1000,
+        downPayment: 999.999,
+        installmentCount: 3,
+      }),
+    /less than total amount/
+  );
+
+  const created = await useCases.createEmiPlan({
+    customerName: 'Babul',
+    phone: '01712-345678',
+    itemName: 'Blender',
+    totalAmount: 4000,
+    downPayment: 1000,
+    installmentCount: 3, // 1000/mo
+  });
+  const id = created.emiPlans[0]!.id;
+
+  // Partial payment 500 -> paidCount still 0, remaining 2500
+  const p1 = await useCases.payEmiInstallment(id, 'bkash', 500);
+  assert.equal(p1.emiPlans[0]!.paidCount, 0);
+  assert.equal(getEmiRemaining(p1.emiPlans[0]!), 2500);
+
+  // Another 500 -> completes 1 full installment (1000) -> paidCount 1
+  const p2 = await useCases.payEmiInstallment(id, 'cash', 500);
+  assert.equal(p2.emiPlans[0]!.paidCount, 1);
+  assert.equal(getEmiRemaining(p2.emiPlans[0]!), 2000);
+
+  // Reject overpayment
+  await assert.rejects(() => useCases.payEmiInstallment(id, 'cash', 2500), /Cannot exceed/);
+
+  // Pay remaining 2000 in full -> settled, paidCount 3
+  const settled = await useCases.payEmiInstallment(id, 'nagad', 2000);
+  assert.equal(settled.emiPlans[0]!.paidCount, 3);
+  assert.equal(getEmiRemaining(settled.emiPlans[0]!), 0);
+  assert.equal(computeWalletBalances(settled).nagad, 2000);
+});
+
+test('analytics breakdowns, Day-End Tally, bilingual templates, and Dues/Expenses CSV', () => {
+  const snapshot = createSeedSnapshot();
+  const now = new Date();
+  const paySplit = computePaymentBreakdown(snapshot, 'all', now);
+  assert.equal(paySplit.find((p) => p.method === 'cash')!.amount, 1140);
+  assert.equal(paySplit.find((p) => p.method === 'bkash')!.amount, 700);
+
+  const expSplit = computeExpenseBreakdown(snapshot, 'all', now);
+  assert.equal(expSplit[0]!.category, 'utility');
+  assert.equal(expSplit[0]!.amount, 180);
+
+  const threeDaysAgo = new Date(now.getTime() - 3 * 86_400_000).toISOString();
+  assert.equal(getDaysSince(threeDaysAgo, now), 3);
+
+  const tallyEn = buildDayEndTallyText(snapshot, 'en', now);
+  assert.match(tallyEn, /Day-End Tally/);
+  assert.match(tallyEn, /Cash Drawer Now:/);
+  const tallyBn = buildDayEndTallyText(snapshot, 'bn', now);
+  assert.match(tallyBn, /আজকের হিসাব/);
+
+  const bnReceipt = buildReceiptText(snapshot.sales[0]!, snapshot.shop, 'bn');
+  assert.match(bnReceipt, /সর্বমোট:/);
+  assert.match(buildDueReminderText('Rahim', 500, 'My Shop', 'bn'), /আসসালামু আলাইকুম/);
+  assert.match(
+    buildEmiReminderText('Rahim', 1000, 'TV', 'My Shop', '2026-12-30', 3000, 'bn'),
+    /কিস্তি/
+  );
+
+  const duesCsv = buildDuesCsv(snapshot, now);
+  assert.match(duesCsv, /^Type,Party,Phone,Amount,DaysPending,UpdatedAt/);
+  assert.match(duesCsv, /Rahim Store/);
+
+  const expCsv = buildExpensesCsv(snapshot);
+  assert.match(expCsv, /^Date,Title,Category,Amount,Wallet/);
+  assert.match(expCsv, /Shop Electricity Bill/);
 });

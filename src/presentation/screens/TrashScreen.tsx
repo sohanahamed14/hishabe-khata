@@ -3,40 +3,39 @@ import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { formatDate } from '../../domain/calculations';
 import type { TrashItem } from '../../domain/types';
 import { Badge, Button, Card, EmptyState, SectionHeader } from '../components/ui';
+import { copy, type Lang } from '../i18n';
 import { colors } from '../theme';
 
 interface Props {
+  lang?: Lang;
   items: TrashItem[];
   onRestore: (trashId: string) => Promise<boolean>;
   onEmptyTrash: () => Promise<boolean>;
 }
 
-export function TrashScreen({ items, onRestore, onEmptyTrash }: Props) {
+export function TrashScreen({ lang = 'en', items, onRestore, onEmptyTrash }: Props) {
+  const t = copy[lang];
   const confirmEmpty = () => {
-    Alert.alert('Empty Recycle Bin?', 'All deleted items will be permanently removed.', [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Empty', style: 'destructive', onPress: () => void onEmptyTrash() },
+    Alert.alert(`${t.emptyTrash}?`, 'All deleted items will be permanently removed.', [
+      { text: t.cancel, style: 'cancel' },
+      { text: t.delete, style: 'destructive', onPress: () => void onEmptyTrash() },
     ]);
   };
 
   return (
     <ScrollView contentContainerStyle={styles.container}>
       <SectionHeader
-        title="Recycle Bin"
+        title={t.trash}
         count={items.length}
         action={
           items.length > 0 ? (
-            <Button label="Empty Trash" tone="danger" compact onPress={confirmEmpty} />
+            <Button label={t.emptyTrash} tone="danger" compact onPress={confirmEmpty} />
           ) : undefined
         }
       />
 
       {items.length === 0 ? (
-        <EmptyState
-          icon="🗑"
-          title="Recycle Bin is empty"
-          subtitle="Deleted products and expenses appear here so you can restore them anytime."
-        />
+        <EmptyState icon="🗑" title={t.trashEmpty} subtitle={t.trashEmptySub} />
       ) : (
         items.map((item) => (
           <Card key={item.id} style={styles.rowCard}>
@@ -52,7 +51,7 @@ export function TrashScreen({ items, onRestore, onEmptyTrash }: Props) {
                 <Text style={styles.meta}>Deleted {formatDate(item.deletedAt)}</Text>
               </View>
             </View>
-            <Button label="Restore" compact onPress={() => void onRestore(item.id)} />
+            <Button label={t.restore} compact onPress={() => void onRestore(item.id)} />
           </Card>
         ))
       )}

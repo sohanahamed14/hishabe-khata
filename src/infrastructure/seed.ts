@@ -40,6 +40,7 @@ export function createEmptySnapshot(ownerEmail?: string | null): KhataSnapshot {
     cashAdjustments: [],
     walletTransfers: [],
     stockLogs: [],
+    heldCarts: [],
     emiPlans: [],
     staff: [],
     trash: [],
@@ -116,6 +117,7 @@ export function createSeedSnapshot(): KhataSnapshot {
     saleReturns: [],
     walletTransfers: [],
     stockLogs: [],
+    heldCarts: [],
     emiPlans: [
       {
         id: 'emi_1',

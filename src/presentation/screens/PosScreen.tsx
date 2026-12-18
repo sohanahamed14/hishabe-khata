@@ -1,8 +1,8 @@
 import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import type { QuickSaleInput, RecordSaleInput } from '../../application/useCases';
-import { buildReceiptText, formatTaka, roundMoney, roundQty } from '../../domain/calculations';
-import type { Contact, PaymentMethod, Product, Sale, ShopProfile } from '../../domain/types';
+import type { HoldCartInput, QuickSaleInput, RecordSaleInput } from '../../application/useCases';
+import { buildReceiptText, formatDate, formatTaka, roundMoney, roundQty } from '../../domain/calculations';
+import type { Contact, HeldCart, PaymentMethod, Product, Sale, ShopProfile } from '../../domain/types';
 import { ContactPicker } from '../components/ContactPicker';
 import { MethodChips } from '../components/MethodChips';
 import {
@@ -25,10 +25,13 @@ interface Props {
   shop: ShopProfile;
   products: Product[];
   contacts: Contact[];
+  heldCarts: HeldCart[];
   lastSale: Sale | null;
   busy?: boolean;
   onRecordSale: (input: RecordSaleInput) => Promise<boolean>;
   onRecordQuickSale: (input: QuickSaleInput) => Promise<boolean>;
+  onHoldCart: (input: HoldCartInput) => Promise<boolean>;
+  onDeleteHeldCart: (cartId: string) => Promise<boolean>;
   onDismissReceipt: () => void;
   onError: (msg: string) => void;
 }
@@ -44,6 +47,19 @@ const FRACTIONAL_UNITS = new Set(['kg', 'g', 'l', 'ltr', 'liter', 'litre']);
 
 function stepForUnit(unit?: string): number {
   return unit && FRACTIONAL_UNITS.has(unit.trim().toLowerCase()) ? 0.5 : 1;
+}
+
+function buildQuickTenders(total: number): number[] {
+  if (total <= 0) return [];
+  const candidates = new Set<number>();
+  const next50 = Math.ceil(total / 50) * 50;
+  const next100 = Math.ceil(total / 100) * 100;
+  const next500 = Math.ceil(total / 500) * 500;
+  const next1000 = Math.ceil(total / 1000) * 1000;
+  for (const n of [next50, next100, next500, next1000, 100, 500, 1000, 2000]) {
+    if (n > total) candidates.add(n);
+  }
+  return [...candidates].sort((a, b) => a - b).slice(0, 3);
 }
 
 const ProductRow = memo(function ProductRow({
@@ -92,10 +108,13 @@ export function PosScreen({
   shop,
   products,
   contacts,
+  heldCarts,
   lastSale,
   busy = false,
   onRecordSale,
   onRecordQuickSale,
+  onHoldCart,
+  onDeleteHeldCart,
   onDismissReceipt,
   onError,
 }: Props) {
@@ -202,7 +221,7 @@ export function PosScreen({
   const afterDiscount = roundMoney(subtotal - discountValue);
   const rawTax = taxRate.trim() === '' ? 0 : parseNumberInput(taxRate);
   const taxPct = Number.isFinite(rawTax) ? Math.max(0, Math.min(100, rawTax)) : 0;
-  const taxAmt = Math.round((afterDiscount * taxPct) / 100);
+  const taxAmt = roundMoney((afterDiscount * taxPct) / 100);
   const total = roundMoney(afterDiscount + taxAmt);
   const rawPaid = paid.trim() === '' ? total : parseNumberInput(paid);
   const paidValue = Number.isFinite(rawPaid)
@@ -210,12 +229,13 @@ export function PosScreen({
     : 0;
   const changeBack = Number.isFinite(rawPaid) && rawPaid > total ? roundMoney(rawPaid - total) : 0;
   const due = roundMoney(total - paidValue);
+  const quickTenders = useMemo(() => buildQuickTenders(total), [total]);
 
   const rawQAmt = quickAmount.trim() === '' ? 0 : parseNumberInput(quickAmount);
   const qAmt = Number.isFinite(rawQAmt) ? roundMoney(Math.max(0, rawQAmt)) : 0;
   const rawQTax = quickTax.trim() === '' ? 0 : parseNumberInput(quickTax);
   const qTaxPct = Number.isFinite(rawQTax) ? Math.max(0, Math.min(100, rawQTax)) : 0;
-  const qTaxAmt = Math.round((qAmt * qTaxPct) / 100);
+  const qTaxAmt = roundMoney((qAmt * qTaxPct) / 100);
   const qTotal = roundMoney(qAmt + qTaxAmt);
   const rawQPaid = quickPaid.trim() === '' ? qTotal : parseNumberInput(quickPaid);
   const qPaidVal = Number.isFinite(rawQPaid)
@@ -224,6 +244,7 @@ export function PosScreen({
   const qChangeBack =
     Number.isFinite(rawQPaid) && rawQPaid > qTotal ? roundMoney(rawQPaid - qTotal) : 0;
   const qDue = roundMoney(qTotal - qPaidVal);
+  const quickModeTenders = useMemo(() => buildQuickTenders(qTotal), [qTotal]);
 
   const addToCart = useCallback((product: Product) => {
     if (product.stock <= 0) return;
@@ -320,7 +341,49 @@ export function PosScreen({
     }
   };
 
-  const receiptText = lastSale ? buildReceiptText(lastSale, shop) : '';
+  const handleHoldCart = async () => {
+    if (cart.length === 0) return;
+    const ok = await onHoldCart({
+      label: customerName.trim() || undefined,
+      items: cart.map((l) => ({ productId: l.productId, quantity: l.qty })),
+      discount: discountValue,
+      taxPercent: taxPct,
+      customerName,
+      customerPhone,
+    });
+    if (ok) {
+      setCart([]);
+      setDiscount('');
+      setTaxRate('');
+      setPaid('');
+      setCustomerName('');
+      setCustomerPhone('');
+    }
+  };
+
+  const handleResumeHeld = async (held: HeldCart) => {
+    const restored: CartLine[] = [];
+    for (const item of held.items) {
+      const prod = productById.get(item.productId);
+      if (!prod || prod.stock <= 0) continue;
+      restored.push({ productId: item.productId, qty: roundQty(Math.min(prod.stock, item.quantity)) });
+    }
+    if (restored.length === 0) {
+      onError('Held items are no longer in stock.');
+      await onDeleteHeldCart(held.id);
+      return;
+    }
+    setPosMode('catalog');
+    setCart(restored);
+    setDiscount(held.discount > 0 ? String(held.discount) : '');
+    setTaxRate(held.taxPercent ? String(held.taxPercent) : '');
+    setPaid('');
+    setCustomerName(held.customerName ?? '');
+    setCustomerPhone(held.customerPhone ?? '');
+    await onDeleteHeldCart(held.id);
+  };
+
+  const receiptText = lastSale ? buildReceiptText(lastSale, shop, lang) : '';
 
   return (
     <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
@@ -365,6 +428,23 @@ export function PosScreen({
           </View>
 
           <MethodChips value={quickMethod} onChange={setQuickMethod} />
+
+          {qTotal > 0 && (
+            <View style={styles.tenderRow}>
+              <Pressable style={styles.tenderChip} onPress={() => setQuickPaid('')}>
+                <Text style={styles.tenderText}>{t.exact}</Text>
+              </Pressable>
+              {quickModeTenders.map((amt) => (
+                <Pressable
+                  key={amt}
+                  style={styles.tenderChip}
+                  onPress={() => setQuickPaid(String(amt))}
+                >
+                  <Text style={styles.tenderText}>{formatTaka(amt)}</Text>
+                </Pressable>
+              ))}
+            </View>
+          )}
 
           {qChangeBack > 0 && (
             <Badge label={`Return Change: ${formatTaka(qChangeBack)}`} tone="success" />
@@ -458,15 +538,62 @@ export function PosScreen({
             </ScrollView>
           )}
 
+          {heldCarts.length > 0 && (
+            <Card style={styles.heldCard}>
+              <Text style={styles.heldTitle}>
+                {t.heldBills} ({heldCarts.length})
+              </Text>
+              {heldCarts.map((h) => {
+                const est = roundMoney(
+                  h.items.reduce(
+                    (s, it) => s + (productById.get(it.productId)?.sellPrice ?? 0) * it.quantity,
+                    0
+                  )
+                );
+                return (
+                  <View key={h.id} style={styles.heldRow}>
+                    <View style={styles.flex}>
+                      <Text style={styles.productName} numberOfLines={1}>
+                        {h.label} • {h.items.length} item(s)
+                      </Text>
+                      <Text style={styles.productMeta}>
+                        {formatTaka(est)} • {formatDate(h.createdAt)}
+                      </Text>
+                    </View>
+                    <Button
+                      label={t.resume}
+                      tone="dark"
+                      compact
+                      disabled={busy}
+                      onPress={() => void handleResumeHeld(h)}
+                    />
+                    <Pressable
+                      style={styles.heldDelBtn}
+                      disabled={busy}
+                      onPress={() => void onDeleteHeldCart(h.id)}
+                    >
+                      <Text style={styles.heldDelText}>✕</Text>
+                    </Pressable>
+                  </View>
+                );
+              })}
+            </Card>
+          )}
+
           {cart.length > 0 && (
             <Card style={styles.cartCard}>
               <View style={styles.cartHeader}>
                 <Text style={styles.cardTitle}>
                   Cart ({cart.length}) • {formatTaka(total)}
                 </Text>
-                <Pressable onPress={() => setCart([])}>
-                  <Text style={styles.clearCartText}>Clear</Text>
-                </Pressable>
+                <View style={styles.cartActions}>
+                  <Pressable disabled={busy} onPress={() => void handleHoldCart()}>
+                    <Text style={styles.holdCartText}>{t.holdBill}</Text>
+                  </Pressable>
+                  <Pressable onPress={() => setCart([])}>
+                    <Text style={styles.clearCartText}>Clear</Text>
+                  </Pressable>
+                </View>
               </View>
 
               {cart.map((line) => {
@@ -529,6 +656,23 @@ export function PosScreen({
               </View>
 
               <MethodChips value={method} onChange={setMethod} />
+
+              {total > 0 && (
+                <View style={styles.tenderRow}>
+                  <Pressable style={styles.tenderChip} onPress={() => setPaid('')}>
+                    <Text style={styles.tenderText}>{t.exact}</Text>
+                  </Pressable>
+                  {quickTenders.map((amt) => (
+                    <Pressable
+                      key={amt}
+                      style={styles.tenderChip}
+                      onPress={() => setPaid(String(amt))}
+                    >
+                      <Text style={styles.tenderText}>{formatTaka(amt)}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              )}
 
               {changeBack > 0 && (
                 <Badge label={`Return Change: ${formatTaka(changeBack)}`} tone="success" />
@@ -694,7 +838,31 @@ const styles = StyleSheet.create({
   addPillText: { fontSize: 19, fontWeight: '900', color: colors.ink },
   cartCard: { borderColor: colors.brandYellowDark, borderWidth: 1.5 },
   cartHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  cartActions: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  holdCartText: { color: colors.blue, fontSize: 12, fontWeight: '800' },
   clearCartText: { color: colors.danger, fontSize: 12, fontWeight: '800' },
+  heldCard: { backgroundColor: colors.blueSoft, borderColor: '#BFDBFE' },
+  heldTitle: { fontSize: 12, fontWeight: '900', color: colors.blue },
+  heldRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  heldDelBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: colors.dangerSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  heldDelText: { fontSize: 12, fontWeight: '900', color: colors.danger },
+  tenderRow: { flexDirection: 'row', gap: 6, flexWrap: 'wrap' },
+  tenderChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: radius.pill,
+    backgroundColor: colors.brandYellowSoft,
+    borderWidth: 1,
+    borderColor: colors.brandYellowDark,
+  },
+  tenderText: { fontSize: 11, fontWeight: '800', color: colors.ink },
   cartRow: {
     flexDirection: 'row',
     alignItems: 'center',

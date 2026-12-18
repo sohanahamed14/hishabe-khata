@@ -1,4 +1,4 @@
-import React, { memo, useMemo, useState } from 'react';
+import React, { memo, useCallback, useMemo, useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type {
   AddProductInput,
@@ -263,7 +263,7 @@ export function StockScreen({
     }
   };
 
-  const openEdit = (product: Product) => {
+  const openEdit = useCallback((product: Product) => {
     setEditing(product);
     setEditName(product.name);
     setEditCategory(product.category);
@@ -275,7 +275,19 @@ export function StockScreen({
     setEditBarcode(product.barcode ?? '');
     setEditExpiry(product.expiryDate ?? '');
     setEditWarranty(product.warrantyMonths ? String(product.warrantyMonths) : '');
-  };
+  }, []);
+
+  const handleQuickRestock = useCallback(
+    (id: string) => void onRestock({ productId: id, addedQty: 5 }),
+    [onRestock]
+  );
+
+  const openAdjust = useCallback((p: Product) => {
+    setAdjusting(p);
+    setAdjustReason('damage');
+    setAdjustQty('');
+    setAdjustNote('');
+  }, []);
 
   const saveEdit = async () => {
     if (!editing) return;
@@ -537,13 +549,8 @@ export function StockScreen({
               busy={busy}
               adjustLabel={t.adjustStock}
               editLabel={t.edit}
-              onRestock={(id) => void onRestock({ productId: id, addedQty: 5 })}
-              onAdjust={(p) => {
-                setAdjusting(p);
-                setAdjustReason('damage');
-                setAdjustQty('');
-                setAdjustNote('');
-              }}
+              onRestock={handleQuickRestock}
+              onAdjust={openAdjust}
               onEdit={openEdit}
             />
           ))}

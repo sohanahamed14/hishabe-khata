@@ -1,5 +1,5 @@
-import React, { memo, useMemo, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { memo, useCallback, useMemo, useState } from 'react';
+import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { ReturnSaleInput } from '../../application/useCases';
 import {
   buildReceiptText,
@@ -45,18 +45,24 @@ interface Props {
 const SaleHistoryRow = memo(function SaleHistoryRow({
   sale,
   returnedTotal,
+  netDue,
+  fullyReturned,
   canVoid,
   returnLabel,
   voidLabel,
+  fullyReturnedLabel,
   onShare,
   onReturn,
   onVoid,
 }: {
   sale: Sale;
   returnedTotal: number;
+  netDue: number;
+  fullyReturned: boolean;
   canVoid: boolean;
   returnLabel: string;
   voidLabel: string;
+  fullyReturnedLabel: string;
   onShare: (sale: Sale) => void;
   onReturn: (sale: Sale) => void;
   onVoid: (sale: Sale) => void;
@@ -80,10 +86,12 @@ const SaleHistoryRow = memo(function SaleHistoryRow({
           </Text>
           {sale.voided ? (
             <Badge label="VOIDED" tone="danger" />
+          ) : fullyReturned ? (
+            <Badge label={fullyReturnedLabel} tone="purple" />
           ) : returnedTotal > 0 ? (
             <Badge label={`RET -${formatTaka(returnedTotal)}`} tone="purple" />
-          ) : sale.dueAmount > 0 ? (
-            <Badge label={`DUE ${formatTaka(sale.dueAmount)}`} tone="warning" />
+          ) : netDue > 0 ? (
+            <Badge label={`DUE ${formatTaka(netDue)}`} tone="warning" />
           ) : (
             <Badge label="PAID" tone="success" />
           )}
@@ -94,13 +102,15 @@ const SaleHistoryRow = memo(function SaleHistoryRow({
         <Button style={styles.flex} label="Receipt" tone="soft" compact onPress={() => onShare(sale)} />
         {canVoid && !sale.voided && (
           <>
-            <Button
-              style={styles.flex}
-              label={returnLabel}
-              tone="info"
-              compact
-              onPress={() => onReturn(sale)}
-            />
+            {!fullyReturned && (
+              <Button
+                style={styles.flex}
+                label={returnLabel}
+                tone="info"
+                compact
+                onPress={() => onReturn(sale)}
+              />
+            )}
             <Button
               style={styles.flex}
               label={voidLabel}
@@ -135,22 +145,40 @@ export function SalesHistoryScreen({
   const [refundMethod, setRefundMethod] = useState<PaymentMethod>('cash');
   const [returnReason, setReturnReason] = useState('');
 
-  const returnedTotalsBySale = useMemo(() => {
-    const map = new Map<string, number>();
+  const returnStatsBySale = useMemo(() => {
+    const map = new Map<string, { total: number; dueReduced: number; qtyByProd: Map<string, number> }>();
     for (const r of snapshot.saleReturns ?? []) {
-      map.set(r.saleId, roundMoney((map.get(r.saleId) ?? 0) + r.returnSubtotal));
+      const entry = map.get(r.saleId) ?? { total: 0, dueReduced: 0, qtyByProd: new Map<string, number>() };
+      entry.total = roundMoney(entry.total + r.returnSubtotal);
+      entry.dueReduced = roundMoney(entry.dueReduced + r.dueReduced);
+      for (const it of r.items) {
+        entry.qtyByProd.set(it.productId, roundQty((entry.qtyByProd.get(it.productId) ?? 0) + it.quantity));
+      }
+      map.set(r.saleId, entry);
     }
     return map;
   }, [snapshot.saleReturns]);
+
+  const isFullyReturned = useCallback(
+    (sale: Sale) => {
+      const stats = returnStatsBySale.get(sale.id);
+      if (!stats) return false;
+      if (stats.total >= sale.totalAmount) return true;
+      return sale.items.every((it) => (stats.qtyByProd.get(it.productId) ?? 0) >= it.quantity);
+    },
+    [returnStatsBySale]
+  );
 
   const needle = query.trim().toLowerCase();
   const filteredSales = useMemo(
     () =>
       snapshot.sales.filter((s) => {
-        const retTotal = returnedTotalsBySale.get(s.id) ?? 0;
-        if (filter === 'paid' && (s.voided || s.dueAmount > 0 || retTotal > 0)) return false;
-        if (filter === 'due' && (s.voided || s.dueAmount <= 0)) return false;
-        if (filter === 'returned' && retTotal <= 0) return false;
+        const stats = returnStatsBySale.get(s.id);
+        const retTotal = s.voided ? 0 : (stats?.total ?? 0);
+        const netDue = Math.max(0, roundMoney(s.dueAmount - (stats?.dueReduced ?? 0)));
+        if (filter === 'paid' && (s.voided || netDue > 0 || retTotal > 0)) return false;
+        if (filter === 'due' && (s.voided || netDue <= 0)) return false;
+        if (filter === 'returned' && (s.voided || retTotal <= 0)) return false;
         if (filter === 'voided' && !s.voided) return false;
         if (!needle) return true;
         return (
@@ -159,34 +187,45 @@ export function SalesHistoryScreen({
           s.items.some((i) => i.productName.toLowerCase().includes(needle))
         );
       }),
-    [snapshot.sales, returnedTotalsBySale, filter, needle]
+    [snapshot.sales, returnStatsBySale, filter, needle]
   );
 
   const visible = filteredSales.slice(0, limit);
 
-  const openReturnModal = (sale: Sale) => {
-    const returned = getSaleReturnedQtyByProduct(snapshot, sale.id);
-    const initial: Record<string, string> = {};
-    for (const item of sale.items) {
-      const rem = Math.max(0, roundQty(item.quantity - (returned.get(item.productId) ?? 0)));
-      initial[item.productId] = rem > 0 ? String(rem) : '0';
-    }
-    setReturnQtyMap(initial);
-    setRefundMethod(sale.paymentMethod);
-    setReturnReason('');
-    setReturningSale(sale);
-  };
+  const openReturnModal = useCallback(
+    (sale: Sale) => {
+      const returned = getSaleReturnedQtyByProduct(snapshot, sale.id);
+      const initial: Record<string, string> = {};
+      for (const item of sale.items) {
+        const rem = Math.max(0, roundQty(item.quantity - (returned.get(item.productId) ?? 0)));
+        initial[item.productId] = rem > 0 ? String(rem) : '0';
+      }
+      setReturnQtyMap(initial);
+      setRefundMethod(sale.paymentMethod);
+      setReturnReason('');
+      setReturningSale(sale);
+    },
+    [snapshot]
+  );
 
-  const confirmVoid = (sale: Sale) => {
-    Alert.alert(
-      'Void this sale?',
-      `${describeSale(sale)} — ${formatTaka(sale.totalAmount)}\nRemaining stock will be restored and remaining due reduced.`,
-      [
-        { text: t.cancel, style: 'cancel' },
-        { text: t.voidSale, style: 'destructive', onPress: () => void onVoid(sale.id) },
-      ]
-    );
-  };
+  const confirmVoid = useCallback(
+    (sale: Sale) => {
+      Alert.alert(
+        'Void this sale?',
+        `${describeSale(sale)} — ${formatTaka(sale.totalAmount)}\nRemaining stock will be restored and remaining due reduced.`,
+        [
+          { text: t.cancel, style: 'cancel' },
+          { text: t.voidSale, style: 'destructive', onPress: () => void onVoid(sale.id) },
+        ]
+      );
+    },
+    [t.cancel, t.voidSale, onVoid]
+  );
+
+  const handleShareReceipt = useCallback(
+    (s: Sale) => void shareText(buildReceiptText(s, snapshot.shop, lang), onError),
+    [snapshot.shop, lang, onError]
+  );
 
   const submitReturn = async () => {
     if (!returningSale) return;
@@ -262,19 +301,27 @@ export function SalesHistoryScreen({
         <EmptyState icon="≡" title="No matching sales" subtitle="Try changing filter or search term." />
       ) : (
         <>
-          {visible.map((sale) => (
-            <SaleHistoryRow
-              key={sale.id}
-              sale={sale}
-              returnedTotal={returnedTotalsBySale.get(sale.id) ?? 0}
-              canVoid={canVoid}
-              returnLabel={t.returnSale}
-              voidLabel={t.voidSale}
-              onShare={(s) => void shareText(buildReceiptText(s, snapshot.shop), onError)}
-              onReturn={openReturnModal}
-              onVoid={confirmVoid}
-            />
-          ))}
+          {visible.map((sale) => {
+            const stats = returnStatsBySale.get(sale.id);
+            const retTotal = sale.voided ? 0 : (stats?.total ?? 0);
+            const netDue = Math.max(0, roundMoney(sale.dueAmount - (stats?.dueReduced ?? 0)));
+            return (
+              <SaleHistoryRow
+                key={sale.id}
+                sale={sale}
+                returnedTotal={retTotal}
+                netDue={netDue}
+                fullyReturned={!sale.voided && isFullyReturned(sale)}
+                canVoid={canVoid}
+                returnLabel={t.returnSale}
+                voidLabel={t.voidSale}
+                fullyReturnedLabel={t.fullyReturned}
+                onShare={handleShareReceipt}
+                onReturn={openReturnModal}
+                onVoid={confirmVoid}
+              />
+            );
+          })}
           <LoadMoreButton
             shown={visible.length}
             total={filteredSales.length}

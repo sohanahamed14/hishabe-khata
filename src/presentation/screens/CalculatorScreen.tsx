@@ -3,6 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { formatTaka, roundMoney } from '../../domain/calculations';
 import { Badge, Card, Input } from '../components/ui';
 import { parseNumberInput } from '../contactActions';
+import { copy, type Lang } from '../i18n';
 import { colors, radius, shadows } from '../theme';
 
 const BINARY_OPS = new Set(['÷', '×', '−', '+']);
@@ -98,7 +99,8 @@ const KEYS = [
   ['0', '00', '.', '='],
 ];
 
-export function CalculatorScreen() {
+export function CalculatorScreen({ lang = 'en' }: { lang?: Lang }) {
+  const t = copy[lang];
   const [expr, setExpr] = useState('');
   const [bill, setBill] = useState('');
   const [cashGiven, setCashGiven] = useState('');
@@ -201,18 +203,18 @@ export function CalculatorScreen() {
       </View>
 
       <Card>
-        <Text style={styles.cardTitle}>Quick Change Helper</Text>
+        <Text style={styles.cardTitle}>{t.quickChange}</Text>
         <View style={styles.keyRow}>
           <Input
             style={styles.flex}
-            placeholder="Bill Amount (৳)"
+            placeholder={t.billAmount}
             keyboardType="numeric"
             value={bill}
             onChangeText={setBill}
           />
           <Input
             style={styles.flex}
-            placeholder="Cash Given (৳)"
+            placeholder={t.cashGiven}
             keyboardType="numeric"
             value={cashGiven}
             onChangeText={setCashGiven}
@@ -222,8 +224,8 @@ export function CalculatorScreen() {
           <Badge
             label={
               change >= 0
-                ? `Return Change: ${formatTaka(change)}`
-                : `Still Due: ${formatTaka(Math.abs(change))}`
+                ? `${t.returnChange}: ${formatTaka(change)}`
+                : `${t.stillDue}: ${formatTaka(Math.abs(change))}`
             }
             tone={change >= 0 ? 'success' : 'danger'}
           />

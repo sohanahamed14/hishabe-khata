@@ -322,10 +322,13 @@ export default function App() {
               shop={snapshot.shop}
               products={snapshot.products}
               contacts={snapshot.contacts}
+              heldCarts={snapshot.heldCarts ?? []}
               lastSale={khata.lastSale}
               busy={khata.busy}
               onRecordSale={khata.recordSale}
               onRecordQuickSale={khata.recordQuickSale}
+              onHoldCart={khata.holdCart}
+              onDeleteHeldCart={khata.deleteHeldCart}
               onDismissReceipt={khata.dismissReceipt}
               onError={khata.showError}
             />
@@ -345,6 +348,7 @@ export default function App() {
           {snapshot && screen === 'due' && (
             <DueLedgerScreen
               lang={lang}
+              snapshot={snapshot}
               dues={snapshot.dues}
               contacts={snapshot.contacts}
               shopName={snapshot.shop.shopName}
@@ -378,6 +382,7 @@ export default function App() {
               lang={lang}
               snapshot={snapshot}
               summary={todaySummary}
+              activeRole={activeRole}
               busy={khata.busy}
               onSetOpeningCash={khata.setOpeningCash}
               onAddAdjustment={khata.addCashAdjustment}
@@ -392,6 +397,7 @@ export default function App() {
               contacts={snapshot.contacts}
               totalRemaining={todaySummary.activeEmiRemaining}
               shopName={snapshot.shop.shopName}
+              activeRole={activeRole}
               busy={khata.busy}
               onCreatePlan={khata.createEmiPlan}
               onUpdatePlan={khata.updateEmiPlan}
@@ -404,6 +410,7 @@ export default function App() {
             <ExpenseScreen
               lang={lang}
               expenses={snapshot.expenses}
+              activeRole={activeRole}
               busy={khata.busy}
               onAddExpense={khata.addExpense}
               onUpdateExpense={khata.updateExpense}
@@ -433,6 +440,7 @@ export default function App() {
             <ContactScreen
               lang={lang}
               snapshot={snapshot}
+              activeRole={activeRole}
               busy={khata.busy}
               onAddContact={khata.addContact}
               onUpdateContact={khata.updateContact}
@@ -464,9 +472,10 @@ export default function App() {
           {snapshot && screen === 'report' && !isSalesOnly && (
             <ReportScreen lang={lang} snapshot={snapshot} onError={khata.showError} />
           )}
-          {screen === 'calculator' && <CalculatorScreen />}
+          {screen === 'calculator' && <CalculatorScreen lang={lang} />}
           {snapshot && screen === 'trash' && !isSalesOnly && (
             <TrashScreen
+              lang={lang}
               items={snapshot.trash}
               onRestore={khata.restoreTrashItem}
               onEmptyTrash={khata.emptyTrash}

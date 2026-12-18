@@ -2,10 +2,15 @@ import React, { useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
   buildCashBook,
+  buildDayEndTallyText,
+  buildDuesCsv,
+  buildExpensesCsv,
   buildReportText,
   buildSalesCsv,
   buildStockCsv,
   computeDashboardSummary,
+  computeExpenseBreakdown,
+  computePaymentBreakdown,
   formatDate,
   formatTaka,
   inPeriod,
@@ -45,17 +50,21 @@ export function ReportScreen({ lang, snapshot, onError }: Props) {
     { key: 'all', label: t.allTime },
   ];
 
-  const { summary, top, cashBook } = useMemo(
+  const { summary, top, cashBook, paymentSplit, expenseSplit } = useMemo(
     () => ({
       summary: computeDashboardSummary(snapshot, period),
       top: topProducts(snapshot, period),
       cashBook: buildCashBook(snapshot).filter((entry) => inPeriod(entry.createdAt, period)),
+      paymentSplit: computePaymentBreakdown(snapshot, period),
+      expenseSplit: computeExpenseBreakdown(snapshot, period),
     }),
     [snapshot, period]
   );
 
   const shownCashBook = cashBook.slice(0, cashLimit);
   const maxVal = Math.max(summary.totalSales, summary.totalPurchases, summary.totalExpenses, 1);
+  const maxPayVal = Math.max(...paymentSplit.map((p) => Math.max(0, p.amount)), 1);
+  const maxExpVal = Math.max(...expenseSplit.map((e) => e.amount), 1);
   const marginPct =
     summary.totalSales > 0 ? Math.round((summary.netProfit / summary.totalSales) * 100) : 0;
 
@@ -93,24 +102,49 @@ export function ReportScreen({ lang, snapshot, onError }: Props) {
         )}
       </HeroCard>
 
-      <Button
-        label="Share Business Statement"
-        onPress={() => void shareText(buildReportText(snapshot, period), onError)}
-      />
+      <View style={styles.csvRow}>
+        <Button
+          label={t.dayEndTally}
+          tone="dark"
+          onPress={() => void shareText(buildDayEndTallyText(snapshot, lang), onError)}
+          style={styles.flex}
+        />
+        <Button
+          label="Statement"
+          onPress={() => void shareText(buildReportText(snapshot, period), onError)}
+          style={styles.flex}
+        />
+      </View>
 
       <View style={styles.csvRow}>
         <Button
-          label="Export Sales CSV"
+          label="Sales CSV"
           tone="soft"
           compact
           onPress={() => void shareText(buildSalesCsv(snapshot), onError, 'sales.csv')}
           style={styles.flex}
         />
         <Button
-          label="Export Stock CSV"
+          label="Stock CSV"
           tone="soft"
           compact
           onPress={() => void shareText(buildStockCsv(snapshot), onError, 'stock.csv')}
+          style={styles.flex}
+        />
+      </View>
+      <View style={styles.csvRow}>
+        <Button
+          label="Dues CSV"
+          tone="soft"
+          compact
+          onPress={() => void shareText(buildDuesCsv(snapshot), onError, 'dues.csv')}
+          style={styles.flex}
+        />
+        <Button
+          label="Expenses CSV"
+          tone="soft"
+          compact
+          onPress={() => void shareText(buildExpensesCsv(snapshot), onError, 'expenses.csv')}
           style={styles.flex}
         />
       </View>
@@ -136,6 +170,41 @@ export function ReportScreen({ lang, snapshot, onError }: Props) {
           <BarRow label="Stock Loss" amount={summary.stockLoss} ratio={summary.stockLoss / maxVal} color={colors.purple} />
         )}
       </Card>
+
+      <Card>
+        <Text style={styles.cardTitle}>{t.paymentSplit}</Text>
+        {paymentSplit.every((p) => p.amount === 0 && p.count === 0) ? (
+          <Text style={styles.empty}>No collections in this period.</Text>
+        ) : (
+          paymentSplit.map((item) => {
+            const mc = methodColors[item.method];
+            return (
+              <BarRow
+                key={item.method}
+                label={`${mc.label}${item.count > 0 ? ` (${item.count})` : ''}`}
+                amount={item.amount}
+                ratio={Math.max(0, item.amount) / maxPayVal}
+                color={mc.fg}
+              />
+            );
+          })
+        )}
+      </Card>
+
+      {expenseSplit.length > 0 && (
+        <Card>
+          <Text style={styles.cardTitle}>{t.expenseByCategory}</Text>
+          {expenseSplit.map((item) => (
+            <BarRow
+              key={item.category}
+              label={`${item.category.toUpperCase()} (${item.count})`}
+              amount={item.amount}
+              ratio={item.amount / maxExpVal}
+              color={colors.orange}
+            />
+          ))}
+        </Card>
+      )}
 
       <Card>
         <Text style={styles.cardTitle}>Top Selling Products</Text>
