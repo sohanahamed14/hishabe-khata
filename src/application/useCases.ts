@@ -17,10 +17,15 @@ import type {
   Purchase,
   Sale,
   SaleItem,
+  SaleReturn,
+  SaleReturnItem,
   ShopNote,
   StaffMember,
   StaffRole,
+  StockAdjustReason,
+  StockLog,
   TrashItem,
+  WalletTransfer,
 } from '../domain/types';
 
 export interface CartLineInput {
@@ -112,6 +117,40 @@ export interface AddManualDueInput {
   note?: string;
 }
 
+export interface ReturnSaleLineInput {
+  productId: string;
+  quantity: number;
+}
+
+export interface ReturnSaleInput {
+  saleId: string;
+  items: ReturnSaleLineInput[];
+  paymentMethod?: PaymentMethod;
+  reason?: string;
+}
+
+export interface AdjustStockInput {
+  productId: string;
+  delta: number;
+  reason: StockAdjustReason;
+  note?: string;
+}
+
+export interface TransferWalletInput {
+  fromMethod: PaymentMethod;
+  toMethod: PaymentMethod;
+  amount: number;
+  note?: string;
+}
+
+export interface UpdateExpenseInput {
+  id: string;
+  title: string;
+  category: ExpenseCategory;
+  amount: number;
+  paymentMethod?: PaymentMethod;
+}
+
 export interface AddExpenseInput {
   title: string;
   category: ExpenseCategory;
@@ -194,6 +233,13 @@ function roundMoney(n: number): number {
   return Object.is(r, -0) ? 0 : r;
 }
 
+function roundQty(n: number): number {
+  const r = Math.round(n * 1000) / 1000;
+  return Object.is(r, -0) ? 0 : r;
+}
+
+let idSeq = 0;
+
 function toLocalDateKey(date: Date = new Date()): string {
   const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, '0');
@@ -216,7 +262,8 @@ function cleanOptionalDate(val?: string, label = 'Date'): string | undefined {
 }
 
 function makeId(prefix: string): string {
-  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  idSeq = (idSeq + 1) % 10000;
+  return `${prefix}_${Date.now()}_${idSeq.toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
 }
 
 function sameName(a: string, b: string): boolean {
@@ -273,14 +320,17 @@ function normalizeSnapshot(raw: KhataSnapshot): KhataSnapshot {
     },
     products: Array.isArray(r.products) ? r.products : [],
     sales: Array.isArray(r.sales) ? r.sales : [],
+    saleReturns: Array.isArray(r.saleReturns) ? r.saleReturns : [],
     purchases: Array.isArray(r.purchases) ? r.purchases : [],
     dues: Array.isArray(r.dues) ? r.dues : [],
     manualDues: Array.isArray(r.manualDues) ? r.manualDues : [],
     duePayments: Array.isArray(r.duePayments) ? r.duePayments : [],
     expenses: Array.isArray(r.expenses) ? r.expenses : [],
     contacts: Array.isArray(r.contacts) ? r.contacts : [],
-    openingCash: typeof r.openingCash === 'number' && Number.isFinite(r.openingCash) && r.openingCash >= 0 ? r.openingCash : 0,
+    openingCash: typeof r.openingCash === 'number' && Number.isFinite(r.openingCash) && r.openingCash >= 0 ? roundMoney(r.openingCash) : 0,
     cashAdjustments: Array.isArray(r.cashAdjustments) ? r.cashAdjustments : [],
+    walletTransfers: Array.isArray(r.walletTransfers) ? r.walletTransfers : [],
+    stockLogs: Array.isArray(r.stockLogs) ? r.stockLogs : [],
     emiPlans: Array.isArray(r.emiPlans) ? r.emiPlans : [],
     staff: Array.isArray(r.staff) ? r.staff : [],
     trash: Array.isArray(r.trash) ? r.trash : [],
@@ -335,7 +385,9 @@ export function createKhataUseCases(repo: KhataRepository) {
         const qtyByProduct = new Map<string, number>();
         for (const line of input.items) {
           if (!isPos(line.quantity)) throw new Error('Quantity must be greater than zero.');
-          qtyByProduct.set(line.productId, (qtyByProduct.get(line.productId) ?? 0) + line.quantity);
+          const q = roundQty(line.quantity);
+          if (!isPos(q)) throw new Error('Quantity must be greater than zero.');
+          qtyByProduct.set(line.productId, roundQty((qtyByProduct.get(line.productId) ?? 0) + q));
         }
 
         const snapshot = await loadSnapshot();
@@ -400,7 +452,7 @@ export function createKhataUseCases(repo: KhataRepository) {
 
         const products = snapshot.products.map((p) => {
           const sold = qtyByProduct.get(p.id);
-          return sold ? { ...p, stock: p.stock - sold } : p;
+          return sold ? { ...p, stock: Math.max(0, roundQty(p.stock - sold)) } : p;
         });
 
         const dues =
@@ -491,21 +543,41 @@ export function createKhataUseCases(repo: KhataRepository) {
         if (!sale) throw new Error('Sale not found.');
         if (sale.voided) throw new Error('Sale is already voided.');
 
+        const prevReturns = (snapshot.saleReturns ?? []).filter((r) => r.saleId === saleId);
+        const alreadyReturnedByProd = new Map<string, number>();
+        let dueAlreadyReduced = 0;
+        for (const r of prevReturns) {
+          dueAlreadyReduced = roundMoney(dueAlreadyReduced + r.dueReduced);
+          for (const it of r.items) {
+            alreadyReturnedByProd.set(
+              it.productId,
+              roundQty((alreadyReturnedByProd.get(it.productId) ?? 0) + it.quantity)
+            );
+          }
+        }
+
         const now = new Date().toISOString();
         const products = snapshot.products.map((p) => {
-          const returned = sale.items
+          const sold = sale.items
             .filter((i) => i.productId === p.id)
-            .reduce((sum, i) => sum + i.quantity, 0);
-          return returned > 0 ? { ...p, stock: p.stock + returned } : p;
+            .reduce((sum, i) => roundQty(sum + i.quantity), 0);
+          const remainingToRestore = Math.max(
+            0,
+            roundQty(sold - (alreadyReturnedByProd.get(p.id) ?? 0))
+          );
+          return remainingToRestore > 0
+            ? { ...p, stock: roundQty(p.stock + remainingToRestore) }
+            : p;
         });
 
         let dues = snapshot.dues;
         const customerName = sale.customerName;
-        if (sale.dueAmount > 0 && customerName) {
+        const remainingDueToReduce = Math.max(0, roundMoney(sale.dueAmount - dueAlreadyReduced));
+        if (remainingDueToReduce > 0 && customerName) {
           dues = dues
             .map((d) =>
               d.type === 'customer' && sameName(d.partyName, customerName)
-                ? { ...d, amount: Math.max(0, d.amount - sale.dueAmount), updatedAt: now }
+                ? { ...d, amount: Math.max(0, roundMoney(d.amount - remainingDueToReduce)), updatedAt: now }
                 : d
             )
             .filter((d) => d.amount > 0);
@@ -513,6 +585,131 @@ export function createKhataUseCases(repo: KhataRepository) {
 
         const sales = snapshot.sales.map((s) => (s.id === saleId ? { ...s, voided: true } : s));
         const next: KhataSnapshot = { ...snapshot, products, dues, sales };
+        await repo.save(next);
+        return next;
+      });
+    },
+
+    returnSale(input: ReturnSaleInput): Promise<KhataSnapshot> {
+      return mutate(async () => {
+        if (input.items.length === 0) throw new Error('Select at least one item to return.');
+
+        const snapshot = await loadSnapshot();
+        const sale = snapshot.sales.find((s) => s.id === input.saleId);
+        if (!sale) throw new Error('Sale not found.');
+        if (sale.voided) throw new Error('Cannot return a voided sale.');
+
+        const prevReturns = (snapshot.saleReturns ?? []).filter((r) => r.saleId === sale.id);
+        const alreadyReturned = new Map<string, number>();
+        let prevReturnTotal = 0;
+        let prevDueReduced = 0;
+        for (const r of prevReturns) {
+          prevReturnTotal = roundMoney(prevReturnTotal + r.returnSubtotal);
+          prevDueReduced = roundMoney(prevDueReduced + r.dueReduced);
+          for (const it of r.items) {
+            alreadyReturned.set(
+              it.productId,
+              roundQty((alreadyReturned.get(it.productId) ?? 0) + it.quantity)
+            );
+          }
+        }
+
+        const returnItems: SaleReturnItem[] = [];
+        const restoreQty = new Map<string, number>();
+        let rawReturnSubtotal = 0;
+        for (const req of input.items) {
+          const qty = roundQty(req.quantity);
+          if (!isPos(qty)) continue;
+          const soldLine = sale.items.find((i) => i.productId === req.productId);
+          if (!soldLine) throw new Error('Item not found on this invoice.');
+          const prevQty = alreadyReturned.get(req.productId) ?? 0;
+          const maxQty = roundQty(soldLine.quantity - prevQty);
+          if (qty > maxQty) {
+            throw new Error(`Cannot return more than ${maxQty} of ${soldLine.productName}.`);
+          }
+          returnItems.push({
+            productId: soldLine.productId,
+            productName: soldLine.productName,
+            unit: soldLine.unit,
+            quantity: qty,
+            unitPrice: soldLine.unitPrice,
+            unitCost: soldLine.unitCost,
+          });
+          rawReturnSubtotal = roundMoney(rawReturnSubtotal + qty * soldLine.unitPrice);
+          if (soldLine.productId !== 'quick_tally') {
+            restoreQty.set(
+              soldLine.productId,
+              roundQty((restoreQty.get(soldLine.productId) ?? 0) + qty)
+            );
+          }
+        }
+        if (returnItems.length === 0) throw new Error('Enter a return quantity greater than zero.');
+
+        // Cap refund value at remaining net invoice total (accounts for discounts / prior returns).
+        const maxRefundable = Math.max(0, roundMoney(sale.totalAmount - prevReturnTotal));
+        const returnSubtotal = Math.min(maxRefundable, rawReturnSubtotal);
+        const remainingSaleDue = Math.max(0, roundMoney(sale.dueAmount - prevDueReduced));
+        const existingCustomerDue = sale.customerName
+          ? snapshot.dues.find((d) => d.type === 'customer' && sameName(d.partyName, sale.customerName!))
+              ?.amount ?? 0
+          : 0;
+        const dueReduced = sale.customerName
+          ? roundMoney(Math.min(returnSubtotal, remainingSaleDue, existingCustomerDue))
+          : 0;
+        const refundAmount = roundMoney(Math.max(0, returnSubtotal - dueReduced));
+        const now = new Date().toISOString();
+        const reason = cleanOptionalText(input.reason);
+        const paymentMethod = cleanMethod(input.paymentMethod ?? sale.paymentMethod);
+
+        const newLogs: StockLog[] = [];
+        const products = snapshot.products.map((p) => {
+          const added = restoreQty.get(p.id);
+          if (!added) return p;
+          newLogs.push({
+            id: makeId('sl'),
+            productId: p.id,
+            productName: p.name,
+            unit: p.unit,
+            delta: added,
+            reason: 'return',
+            note: reason ?? `Return #${sale.id.slice(-6).toUpperCase()}`,
+            costImpact: 0,
+            createdAt: now,
+          });
+          return { ...p, stock: roundQty(p.stock + added) };
+        });
+
+        const dues =
+          dueReduced > 0 && sale.customerName
+            ? snapshot.dues
+                .map((d) =>
+                  d.type === 'customer' && sameName(d.partyName, sale.customerName!)
+                    ? { ...d, amount: Math.max(0, roundMoney(d.amount - dueReduced)), updatedAt: now }
+                    : d
+                )
+                .filter((d) => d.amount > 0)
+            : snapshot.dues;
+
+        const saleReturn: SaleReturn = {
+          id: makeId('ret'),
+          saleId: sale.id,
+          customerName: sale.customerName,
+          items: returnItems,
+          returnSubtotal,
+          dueReduced,
+          refundAmount,
+          paymentMethod,
+          reason,
+          createdAt: now,
+        };
+
+        const next: KhataSnapshot = {
+          ...snapshot,
+          products,
+          dues,
+          saleReturns: [saleReturn, ...(snapshot.saleReturns ?? [])],
+          stockLogs: [...newLogs, ...(snapshot.stockLogs ?? [])],
+        };
         await repo.save(next);
         return next;
       });
@@ -553,7 +750,7 @@ export function createKhataUseCases(repo: KhataRepository) {
 
         const products = snapshot.products.map((p) =>
           p.id === product.id
-            ? { ...p, stock: p.stock + input.quantity, costPrice: input.unitCost }
+            ? { ...p, stock: roundQty(p.stock + input.quantity), costPrice: roundMoney(input.unitCost) }
             : p
         );
 
@@ -580,6 +777,50 @@ export function createKhataUseCases(repo: KhataRepository) {
       });
     },
 
+    voidPurchase(purchaseId: string): Promise<KhataSnapshot> {
+      return mutate(async () => {
+        const snapshot = await loadSnapshot();
+        const pur = snapshot.purchases.find((p) => p.id === purchaseId);
+        if (!pur) throw new Error('Purchase record not found.');
+
+        const product = snapshot.products.find((p) => p.id === pur.productId);
+        if (product && product.stock < pur.quantity) {
+          throw new Error(
+            `Cannot undo purchase: only ${product.stock} left in stock (need ${pur.quantity}).`
+          );
+        }
+        const now = new Date().toISOString();
+        const products = product
+          ? snapshot.products.map((p) =>
+              p.id === product.id
+                ? { ...p, stock: Math.max(0, roundQty(p.stock - pur.quantity)) }
+                : p
+            )
+          : snapshot.products;
+
+        const unpaid = Math.max(0, roundMoney(pur.totalCost - pur.paidAmount));
+        const dues =
+          unpaid > 0
+            ? snapshot.dues
+                .map((d) =>
+                  d.type === 'supplier' && sameName(d.partyName, pur.supplierName)
+                    ? { ...d, amount: Math.max(0, roundMoney(d.amount - unpaid)), updatedAt: now }
+                    : d
+                )
+                .filter((d) => d.amount > 0)
+            : snapshot.dues;
+
+        const next: KhataSnapshot = {
+          ...snapshot,
+          products,
+          dues,
+          purchases: snapshot.purchases.filter((p) => p.id !== purchaseId),
+        };
+        await repo.save(next);
+        return next;
+      });
+    },
+
     addProduct(input: AddProductInput): Promise<KhataSnapshot> {
       return mutate(async () => {
         const name = input.name.trim();
@@ -594,16 +835,21 @@ export function createKhataUseCases(repo: KhataRepository) {
         const expiryDate = cleanOptionalDate(input.expiryDate, 'Expiry date');
 
         const snapshot = await loadSnapshot();
+        const existingSkus = new Set(snapshot.products.map((p) => p.sku));
+        let sku = `SKU-${Math.floor(1000 + Math.random() * 9000)}`;
+        while (existingSkus.has(sku)) {
+          sku = `SKU-${Math.floor(10000 + Math.random() * 90000)}`;
+        }
         const product: Product = {
           id: makeId('prod'),
           name,
-          sku: `SKU-${Math.floor(1000 + Math.random() * 9000)}`,
+          sku,
           category: input.category.trim() || 'General',
           unit: cleanOptionalText(input.unit) ?? 'pcs',
-          costPrice: input.costPrice,
-          sellPrice: input.sellPrice,
-          stock: input.stock,
-          lowStockThreshold: lowThreshold,
+          costPrice: roundMoney(input.costPrice),
+          sellPrice: roundMoney(input.sellPrice),
+          stock: roundQty(input.stock),
+          lowStockThreshold: roundQty(lowThreshold),
           barcode: cleanOptionalText(input.barcode),
           expiryDate,
           warrantyMonths: cleanOptionalMonths(input.warrantyMonths),
@@ -639,10 +885,10 @@ export function createKhataUseCases(repo: KhataRepository) {
                 name,
                 category: input.category !== undefined ? input.category.trim() || 'General' : p.category,
                 unit: input.unit !== undefined ? cleanOptionalText(input.unit) ?? 'pcs' : p.unit,
-                costPrice: input.costPrice,
-                sellPrice: input.sellPrice,
-                stock: input.stock !== undefined ? input.stock : p.stock,
-                lowStockThreshold: input.lowStockThreshold,
+                costPrice: roundMoney(input.costPrice),
+                sellPrice: roundMoney(input.sellPrice),
+                stock: input.stock !== undefined ? roundQty(input.stock) : p.stock,
+                lowStockThreshold: roundQty(input.lowStockThreshold),
                 barcode: cleanOptionalText(input.barcode),
                 expiryDate,
                 warrantyMonths: cleanOptionalMonths(input.warrantyMonths),
@@ -680,16 +926,74 @@ export function createKhataUseCases(repo: KhataRepository) {
 
     restockProduct(input: RestockInput): Promise<KhataSnapshot> {
       return mutate(async () => {
-        if (!isPos(input.addedQty)) throw new Error('Restock quantity must be positive.');
+        const added = roundQty(input.addedQty);
+        if (!isPos(added)) throw new Error('Restock quantity must be positive.');
 
         const snapshot = await loadSnapshot();
-        if (!snapshot.products.some((p) => p.id === input.productId)) {
-          throw new Error('Product not found.');
-        }
+        const target = snapshot.products.find((p) => p.id === input.productId);
+        if (!target) throw new Error('Product not found.');
         const products = snapshot.products.map((p) =>
-          p.id === input.productId ? { ...p, stock: p.stock + input.addedQty } : p
+          p.id === input.productId ? { ...p, stock: roundQty(p.stock + added) } : p
         );
-        const next: KhataSnapshot = { ...snapshot, products };
+        const log: StockLog = {
+          id: makeId('sl'),
+          productId: target.id,
+          productName: target.name,
+          unit: target.unit,
+          delta: added,
+          reason: 'restock',
+          costImpact: 0,
+          createdAt: new Date().toISOString(),
+        };
+        const next: KhataSnapshot = {
+          ...snapshot,
+          products,
+          stockLogs: [log, ...(snapshot.stockLogs ?? [])],
+        };
+        await repo.save(next);
+        return next;
+      });
+    },
+
+    adjustStock(input: AdjustStockInput): Promise<KhataSnapshot> {
+      return mutate(async () => {
+        const delta = roundQty(input.delta);
+        if (!Number.isFinite(delta) || delta === 0) {
+          throw new Error('Adjustment quantity cannot be zero.');
+        }
+
+        const snapshot = await loadSnapshot();
+        const target = snapshot.products.find((p) => p.id === input.productId);
+        if (!target) throw new Error('Product not found.');
+
+        const nextStock = roundQty(target.stock + delta);
+        if (nextStock < 0) {
+          throw new Error(`Cannot reduce below 0 (current stock: ${target.stock}).`);
+        }
+
+        const products = snapshot.products.map((p) =>
+          p.id === target.id ? { ...p, stock: nextStock } : p
+        );
+        const costImpact =
+          delta < 0 && (input.reason === 'damage' || input.reason === 'expired' || input.reason === 'lost')
+            ? roundMoney(delta * target.costPrice)
+            : 0;
+        const log: StockLog = {
+          id: makeId('sl'),
+          productId: target.id,
+          productName: target.name,
+          unit: target.unit,
+          delta,
+          reason: input.reason,
+          note: cleanOptionalText(input.note),
+          costImpact,
+          createdAt: new Date().toISOString(),
+        };
+        const next: KhataSnapshot = {
+          ...snapshot,
+          products,
+          stockLogs: [log, ...(snapshot.stockLogs ?? [])],
+        };
         await repo.save(next);
         return next;
       });
@@ -768,18 +1072,47 @@ export function createKhataUseCases(repo: KhataRepository) {
       return mutate(async () => {
         const title = input.title.trim();
         if (!title) throw new Error('Expense title is required.');
-        if (!isPos(input.amount)) throw new Error('Expense amount must be positive.');
+        const amount = roundMoney(input.amount);
+        if (!isPos(amount)) throw new Error('Expense amount must be positive.');
 
         const snapshot = await loadSnapshot();
         const expense: Expense = {
           id: makeId('exp'),
           title,
           category: input.category,
-          amount: input.amount,
+          amount,
           paymentMethod: cleanMethod(input.paymentMethod),
           createdAt: new Date().toISOString(),
         };
         const next: KhataSnapshot = { ...snapshot, expenses: [expense, ...snapshot.expenses] };
+        await repo.save(next);
+        return next;
+      });
+    },
+
+    updateExpense(input: UpdateExpenseInput): Promise<KhataSnapshot> {
+      return mutate(async () => {
+        const title = input.title.trim();
+        if (!title) throw new Error('Expense title is required.');
+        const amount = roundMoney(input.amount);
+        if (!isPos(amount)) throw new Error('Expense amount must be positive.');
+
+        const snapshot = await loadSnapshot();
+        if (!snapshot.expenses.some((e) => e.id === input.id)) {
+          throw new Error('Expense not found.');
+        }
+        const expenses = snapshot.expenses.map((e) =>
+          e.id === input.id
+            ? {
+                ...e,
+                title,
+                category: input.category,
+                amount,
+                paymentMethod: cleanMethod(input.paymentMethod ?? e.paymentMethod),
+              }
+            : e
+        );
+        const next: KhataSnapshot = { ...snapshot, expenses };
         await repo.save(next);
         return next;
       });
@@ -850,11 +1183,12 @@ export function createKhataUseCases(repo: KhataRepository) {
 
     setOpeningCash(amount: number): Promise<KhataSnapshot> {
       return mutate(async () => {
-        if (!isNonNeg(amount)) {
+        const clean = roundMoney(amount);
+        if (!isNonNeg(amount) || !isNonNeg(clean)) {
           throw new Error('Opening cash cannot be negative.');
         }
         const snapshot = await loadSnapshot();
-        const next: KhataSnapshot = { ...snapshot, openingCash: amount };
+        const next: KhataSnapshot = { ...snapshot, openingCash: clean };
         await repo.save(next);
         return next;
       });
@@ -862,12 +1196,13 @@ export function createKhataUseCases(repo: KhataRepository) {
 
     addCashAdjustment(input: CashAdjustmentInput): Promise<KhataSnapshot> {
       return mutate(async () => {
-        if (!isPos(input.amount)) throw new Error('Amount must be greater than zero.');
+        const amount = roundMoney(input.amount);
+        if (!isPos(amount)) throw new Error('Amount must be greater than zero.');
         const snapshot = await loadSnapshot();
         const adj: CashAdjustment = {
           id: makeId('adj'),
           direction: input.direction,
-          amount: input.amount,
+          amount,
           paymentMethod: cleanMethod(input.paymentMethod),
           note: input.note.trim() || (input.direction === 'in' ? 'Manual Cash In' : 'Manual Cash Out'),
           createdAt: new Date().toISOString(),
@@ -875,6 +1210,34 @@ export function createKhataUseCases(repo: KhataRepository) {
         const next: KhataSnapshot = {
           ...snapshot,
           cashAdjustments: [adj, ...snapshot.cashAdjustments],
+        };
+        await repo.save(next);
+        return next;
+      });
+    },
+
+    transferWallet(input: TransferWalletInput): Promise<KhataSnapshot> {
+      return mutate(async () => {
+        const fromMethod = cleanMethod(input.fromMethod);
+        const toMethod = cleanMethod(input.toMethod);
+        if (fromMethod === toMethod) {
+          throw new Error('Pick two different wallets to transfer between.');
+        }
+        const amount = roundMoney(input.amount);
+        if (!isPos(amount)) throw new Error('Transfer amount must be greater than zero.');
+
+        const snapshot = await loadSnapshot();
+        const transfer: WalletTransfer = {
+          id: makeId('trf'),
+          fromMethod,
+          toMethod,
+          amount,
+          note: cleanOptionalText(input.note),
+          createdAt: new Date().toISOString(),
+        };
+        const next: KhataSnapshot = {
+          ...snapshot,
+          walletTransfers: [transfer, ...(snapshot.walletTransfers ?? [])],
         };
         await repo.save(next);
         return next;
@@ -894,7 +1257,9 @@ export function createKhataUseCases(repo: KhataRepository) {
           throw new Error('Installments must be at least 1.');
         }
 
-        const financed = input.totalAmount - input.downPayment;
+        const totalAmount = roundMoney(input.totalAmount);
+        const downPayment = roundMoney(input.downPayment);
+        const financed = roundMoney(totalAmount - downPayment);
         const installmentCount = Math.floor(input.installmentCount);
         const installmentAmount = Math.ceil(financed / installmentCount);
 
@@ -904,8 +1269,8 @@ export function createKhataUseCases(repo: KhataRepository) {
           customerName,
           phone: input.phone.trim() || findPhone(snapshot, customerName, 'customer'),
           itemName,
-          totalAmount: input.totalAmount,
-          downPayment: input.downPayment,
+          totalAmount,
+          downPayment,
           downPaymentMethod: cleanMethod(input.downPaymentMethod),
           installmentCount,
           paidCount: 0,
@@ -962,10 +1327,10 @@ export function createKhataUseCases(repo: KhataRepository) {
         if (!plan) throw new Error('EMI plan not found.');
 
         const paidSoFar = plan.payments.reduce((sum, p) => sum + p.amount, 0);
-        const remaining = Math.max(0, plan.totalAmount - plan.downPayment - paidSoFar);
+        const remaining = Math.max(0, roundMoney(plan.totalAmount - plan.downPayment - paidSoFar));
         if (remaining <= 0) throw new Error('This EMI plan is already settled.');
 
-        const amount = Math.min(plan.installmentAmount, remaining);
+        const amount = roundMoney(Math.min(plan.installmentAmount, remaining));
         const payment = {
           id: makeId('ep'),
           amount,
@@ -998,7 +1363,7 @@ export function createKhataUseCases(repo: KhataRepository) {
           name,
           phone: input.phone.trim(),
           role: input.role,
-          monthlySalary: input.monthlySalary,
+          monthlySalary: roundMoney(input.monthlySalary),
           pin,
           attendanceDates: [],
         };
@@ -1025,7 +1390,7 @@ export function createKhataUseCases(repo: KhataRepository) {
                 name,
                 phone: input.phone.trim(),
                 role: input.role,
-                monthlySalary: input.monthlySalary,
+                monthlySalary: roundMoney(input.monthlySalary),
               }
             : m
         );
@@ -1182,7 +1547,7 @@ export function createKhataUseCases(repo: KhataRepository) {
         for (const d of renamedDues) {
           const dup = dues.find((x) => x.type === d.type && sameName(x.partyName, d.partyName));
           if (dup) {
-            dup.amount += d.amount;
+            dup.amount = roundMoney(dup.amount + d.amount);
             dup.phone = dup.phone || d.phone;
             if (d.updatedAt > dup.updatedAt) dup.updatedAt = d.updatedAt;
           } else {
@@ -1199,6 +1564,14 @@ export function createKhataUseCases(repo: KhataRepository) {
             ? { ...dp, partyName: name }
             : dp
         );
+        const saleReturns =
+          existing.type === 'customer'
+            ? (snapshot.saleReturns ?? []).map((r) =>
+                r.customerName && sameName(r.customerName, oldName)
+                  ? { ...r, customerName: name }
+                  : r
+              )
+            : snapshot.saleReturns;
         const sales =
           existing.type === 'customer'
             ? snapshot.sales.map((s) =>
@@ -1227,6 +1600,7 @@ export function createKhataUseCases(repo: KhataRepository) {
           manualDues,
           duePayments,
           sales,
+          saleReturns,
           purchases,
           emiPlans,
         };
@@ -1269,7 +1643,7 @@ export function createKhataUseCases(repo: KhataRepository) {
             businessType: cleanOptionalText(input.businessType),
             dailySalesTarget:
               input.dailySalesTarget !== undefined
-                ? input.dailySalesTarget
+                ? roundMoney(input.dailySalesTarget)
                 : snapshot.shop.dailySalesTarget,
           },
         };

@@ -29,6 +29,7 @@ export function createEmptySnapshot(ownerEmail?: string | null): KhataSnapshot {
     },
     products: [],
     sales: [],
+    saleReturns: [],
     purchases: [],
     dues: [],
     manualDues: [],
@@ -37,6 +38,8 @@ export function createEmptySnapshot(ownerEmail?: string | null): KhataSnapshot {
     contacts: [],
     openingCash: 0,
     cashAdjustments: [],
+    walletTransfers: [],
+    stockLogs: [],
     emiPlans: [],
     staff: [],
     trash: [],
@@ -110,6 +113,9 @@ export function createSeedSnapshot(): KhataSnapshot {
     cashAdjustments: [
       { id: 'adj_1', direction: 'in', amount: 1000, note: 'Change float', createdAt: isoDaysAgo(0) },
     ],
+    saleReturns: [],
+    walletTransfers: [],
+    stockLogs: [],
     emiPlans: [
       {
         id: 'emi_1',

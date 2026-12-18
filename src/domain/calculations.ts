@@ -12,6 +12,7 @@ import type {
   Product,
   ReorderItem,
   Sale,
+  SaleReturn,
   ShopProfile,
   TopProduct,
   WalletBalances,
@@ -19,6 +20,23 @@ import type {
 
 const DAY_MS = 86_400_000;
 const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+export function roundMoney(n: number): number {
+  if (!Number.isFinite(n)) return 0;
+  const r = Math.round(n * 100) / 100;
+  return Object.is(r, -0) ? 0 : r;
+}
+
+export function roundQty(n: number): number {
+  if (!Number.isFinite(n)) return 0;
+  const r = Math.round(n * 1000) / 1000;
+  return Object.is(r, -0) ? 0 : r;
+}
+
+function compareIsoDesc(a: string, b: string): number {
+  return a < b ? 1 : a > b ? -1 : 0;
+}
 
 export function toLocalDateKey(date: Date = new Date()): string {
   if (Number.isNaN(date.getTime())) return '';
@@ -58,7 +76,7 @@ export function getExpiryStatus(
 
 export function getEmiRemaining(plan: EmiPlan): number {
   const paidInstallments = plan.payments.reduce((sum, p) => sum + p.amount, 0);
-  return Math.max(0, plan.totalAmount - plan.downPayment - paidInstallments);
+  return Math.max(0, roundMoney(plan.totalAmount - plan.downPayment - paidInstallments));
 }
 
 export function getNextEmiDueDate(plan: EmiPlan): string | null {
@@ -102,6 +120,40 @@ export function buildCashBook(snapshot: KhataSnapshot): CashEntry[] {
       amount: sale.paidAmount,
       paymentMethod: pm,
       createdAt: sale.createdAt,
+    });
+  }
+  for (const ret of snapshot.saleReturns ?? []) {
+    if (ret.refundAmount <= 0) continue;
+    const pm = methodOf(ret.paymentMethod);
+    entries.push({
+      id: `ret_${ret.id}`,
+      label: ret.customerName ? `Return refund: ${ret.customerName}` : 'Sale Return Refund',
+      direction: 'out',
+      amount: ret.refundAmount,
+      paymentMethod: pm,
+      createdAt: ret.createdAt,
+    });
+  }
+  for (const tr of snapshot.walletTransfers ?? []) {
+    if (tr.amount <= 0) continue;
+    const from = methodOf(tr.fromMethod);
+    const to = methodOf(tr.toMethod);
+    const suffix = tr.note ? ` • ${tr.note}` : '';
+    entries.push({
+      id: `tr_out_${tr.id}`,
+      label: `Transfer to ${to.toUpperCase()}${suffix}`,
+      direction: 'out',
+      amount: tr.amount,
+      paymentMethod: from,
+      createdAt: tr.createdAt,
+    });
+    entries.push({
+      id: `tr_in_${tr.id}`,
+      label: `Transfer from ${from.toUpperCase()}${suffix}`,
+      direction: 'in',
+      amount: tr.amount,
+      paymentMethod: to,
+      createdAt: tr.createdAt,
     });
   }
   for (const pay of snapshot.duePayments) {
@@ -170,7 +222,29 @@ export function buildCashBook(snapshot: KhataSnapshot): CashEntry[] {
     }
   }
 
-  return entries.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  return entries.sort((a, b) => compareIsoDesc(a.createdAt, b.createdAt));
+}
+
+export function getSaleReturnedQtyByProduct(
+  snapshot: KhataSnapshot,
+  saleId: string
+): Map<string, number> {
+  const map = new Map<string, number>();
+  for (const ret of snapshot.saleReturns ?? []) {
+    if (ret.saleId !== saleId) continue;
+    for (const item of ret.items) {
+      map.set(item.productId, roundQty((map.get(item.productId) ?? 0) + item.quantity));
+    }
+  }
+  return map;
+}
+
+export function getSaleReturnedTotal(saleReturns: SaleReturn[] | undefined, saleId: string): number {
+  let sum = 0;
+  for (const ret of saleReturns ?? []) {
+    if (ret.saleId === saleId) sum += ret.returnSubtotal;
+  }
+  return roundMoney(sum);
 }
 
 export function computeWalletBalances(snapshot: KhataSnapshot): WalletBalances {
@@ -182,7 +256,7 @@ export function computeWalletBalances(snapshot: KhataSnapshot): WalletBalances {
   };
   for (const entry of buildCashBook(snapshot)) {
     const sign = entry.direction === 'in' ? 1 : -1;
-    balances[entry.paymentMethod] += sign * entry.amount;
+    balances[entry.paymentMethod] = roundMoney(balances[entry.paymentMethod] + sign * entry.amount);
   }
   return balances;
 }
@@ -193,23 +267,41 @@ export function computeDashboardSummary(
   now: Date = new Date()
 ): DashboardSummary {
   const sales = snapshot.sales.filter((s) => !s.voided && inPeriod(s.createdAt, period, now));
+  const returns = (snapshot.saleReturns ?? []).filter((r) => inPeriod(r.createdAt, period, now));
   const purchases = snapshot.purchases.filter((p) => inPeriod(p.createdAt, period, now));
   const expenses = snapshot.expenses.filter((e) => inPeriod(e.createdAt, period, now));
+  const stockLoss = roundMoney(
+    (snapshot.stockLogs ?? [])
+      .filter((l) => l.costImpact < 0 && inPeriod(l.createdAt, period, now))
+      .reduce((sum, l) => sum + Math.abs(l.costImpact), 0)
+  );
   const allCash = buildCashBook(snapshot);
   const cash = allCash.filter((c) => inPeriod(c.createdAt, period, now));
 
-  const totalSales = sales.reduce((sum, s) => sum + s.totalAmount, 0);
-  const netSalesExTax = sales.reduce((sum, s) => sum + (s.totalAmount - (s.taxAmount ?? 0)), 0);
-  const totalCogs = sales.reduce(
-    (sum, s) => sum + s.items.reduce((inner, i) => inner + i.unitCost * i.quantity, 0),
+  const grossSales = sales.reduce((sum, s) => sum + s.totalAmount, 0);
+  const totalReturns = roundMoney(returns.reduce((sum, r) => sum + r.returnSubtotal, 0));
+  const returnCogs = returns.reduce(
+    (sum, r) => sum + r.items.reduce((inner, i) => inner + i.unitCost * i.quantity, 0),
     0
   );
-  const totalPurchases = purchases.reduce((sum, p) => sum + p.totalCost, 0);
-  const totalExpenses = expenses.reduce((sum, e) => sum + e.amount, 0);
-  const grossProfit = netSalesExTax - totalCogs;
+  const totalSales = roundMoney(Math.max(0, grossSales - totalReturns));
+  const netSalesExTax =
+    sales.reduce((sum, s) => sum + (s.totalAmount - (s.taxAmount ?? 0)), 0) - totalReturns;
+  const totalCogs =
+    sales.reduce(
+      (sum, s) => sum + s.items.reduce((inner, i) => inner + i.unitCost * i.quantity, 0),
+      0
+    ) - returnCogs;
+  const totalPurchases = roundMoney(purchases.reduce((sum, p) => sum + p.totalCost, 0));
+  const totalExpenses = roundMoney(expenses.reduce((sum, e) => sum + e.amount, 0));
+  const grossProfit = roundMoney(netSalesExTax - totalCogs);
 
-  const cashIn = cash.filter((c) => c.direction === 'in').reduce((sum, c) => sum + c.amount, 0);
-  const cashOut = cash.filter((c) => c.direction === 'out').reduce((sum, c) => sum + c.amount, 0);
+  const cashIn = roundMoney(
+    cash.filter((c) => c.direction === 'in').reduce((sum, c) => sum + c.amount, 0)
+  );
+  const cashOut = roundMoney(
+    cash.filter((c) => c.direction === 'out').reduce((sum, c) => sum + c.amount, 0)
+  );
 
   const walletBalances: WalletBalances = {
     cash: snapshot.openingCash,
@@ -218,33 +310,48 @@ export function computeDashboardSummary(
     card: 0,
   };
   for (const c of allCash) {
-    walletBalances[c.paymentMethod] += c.direction === 'in' ? c.amount : -c.amount;
+    walletBalances[c.paymentMethod] = roundMoney(
+      walletBalances[c.paymentMethod] + (c.direction === 'in' ? c.amount : -c.amount)
+    );
   }
-  const totalLiquidBalance =
-    walletBalances.cash + walletBalances.bkash + walletBalances.nagad + walletBalances.card;
+  const totalLiquidBalance = roundMoney(
+    walletBalances.cash + walletBalances.bkash + walletBalances.nagad + walletBalances.card
+  );
 
   const sumDue = (type: 'customer' | 'supplier') =>
-    snapshot.dues.filter((d) => d.type === type).reduce((sum, d) => sum + d.amount, 0);
+    roundMoney(snapshot.dues.filter((d) => d.type === type).reduce((sum, d) => sum + d.amount, 0));
 
-  const expiryStatuses = snapshot.products.map((p) => getExpiryStatus(p, now));
+  let expiringSoonCount = 0;
+  let expiredCount = 0;
+  let lowStockCount = 0;
+  let stockValue = 0;
+  for (const p of snapshot.products) {
+    if (isLowStock(p)) lowStockCount++;
+    stockValue += p.costPrice * p.stock;
+    const status = getExpiryStatus(p, now);
+    if (status === 'soon') expiringSoonCount++;
+    else if (status === 'expired') expiredCount++;
+  }
 
   return {
     totalSales,
+    totalReturns,
     salesCount: sales.length,
     totalPurchases,
     totalExpenses,
     grossProfit,
-    netProfit: grossProfit - totalExpenses,
+    netProfit: roundMoney(grossProfit - totalExpenses),
+    stockLoss,
     cashIn,
     cashOut,
-    cashBalance: cashIn - cashOut,
+    cashBalance: roundMoney(cashIn - cashOut),
     customerDue: sumDue('customer'),
     supplierDue: sumDue('supplier'),
-    lowStockCount: snapshot.products.filter(isLowStock).length,
-    stockValue: snapshot.products.reduce((sum, p) => sum + p.costPrice * p.stock, 0),
-    expiringSoonCount: expiryStatuses.filter((s) => s === 'soon').length,
-    expiredCount: expiryStatuses.filter((s) => s === 'expired').length,
-    activeEmiRemaining: snapshot.emiPlans.reduce((sum, p) => sum + getEmiRemaining(p), 0),
+    lowStockCount,
+    stockValue: roundMoney(stockValue),
+    expiringSoonCount,
+    expiredCount,
+    activeEmiRemaining: roundMoney(snapshot.emiPlans.reduce((sum, p) => sum + getEmiRemaining(p), 0)),
     drawerCash: walletBalances.cash,
     walletBalances,
     totalLiquidBalance,
@@ -283,17 +390,28 @@ export function describeSale(sale: Sale): string {
   return `${first.productName} × ${first.quantity}${extra}`;
 }
 
+// Fast pure-JS South Asian / BD grouping (12,34,567.89) — avoids slow Hermes Intl calls in lists.
+function groupSouthAsian(intStr: string): string {
+  if (intStr.length <= 3) return intStr;
+  const lastThree = intStr.slice(-3);
+  const rest = intStr.slice(0, -3).replace(/\B(?=(\d{2})+(?!\d))/g, ',');
+  return `${rest},${lastThree}`;
+}
+
 export function formatTaka(amount: number): string {
-  const safe = Number.isFinite(amount) ? Math.round(amount * 100) / 100 : 0;
-  const normalized = Object.is(safe, -0) ? 0 : safe;
-  const sign = normalized < 0 ? '-' : '';
-  return `${sign}৳${Math.abs(normalized).toLocaleString('en-BD', { maximumFractionDigits: 2 })}`;
+  const safe = roundMoney(amount);
+  const sign = safe < 0 ? '-' : '';
+  const abs = Math.abs(safe);
+  const [intPart, decPart] = String(abs).split('.');
+  const grouped = groupSouthAsian(intPart ?? '0');
+  return decPart ? `${sign}৳${grouped}.${decPart}` : `${sign}৳${grouped}`;
 }
 
 export function formatDate(iso: string): string {
   const dt = new Date(iso);
   if (Number.isNaN(dt.getTime())) return '';
-  return dt.toDateString().slice(4, 10);
+  const day = String(dt.getDate()).padStart(2, '0');
+  return `${MONTHS[dt.getMonth()]} ${day}`;
 }
 
 export function buildReceiptText(sale: Sale, shop: ShopProfile): string {
@@ -340,8 +458,10 @@ export function buildReportText(
     `Generated: ${formatDate(now.toISOString())}`,
     '==============================',
     `Sales (${s.salesCount}): ${formatTaka(s.totalSales)}`,
+    s.totalReturns > 0 ? `Returns: -${formatTaka(s.totalReturns)}` : '',
     `Purchases: ${formatTaka(s.totalPurchases)}`,
     `Expenses: ${formatTaka(s.totalExpenses)}`,
+    s.stockLoss > 0 ? `Stock Loss (Damage/Exp): -${formatTaka(s.stockLoss)}` : '',
     `Gross Profit: ${formatTaka(s.grossProfit)}`,
     `Net Profit: ${formatTaka(s.netProfit)}`,
     '------------------------------',
@@ -364,7 +484,7 @@ export function buildReportText(
     });
   }
 
-  return lines.join('\n');
+  return lines.filter((line) => line !== '').join('\n');
 }
 
 export function buildPartyLedger(
@@ -384,6 +504,16 @@ export function buildPartyLedger(
         label: `Sale: ${describeSale(sale)}`,
         debit: sale.totalAmount,
         credit: sale.paidAmount,
+      });
+    }
+    for (const ret of snapshot.saleReturns ?? []) {
+      if (ret.customerName?.trim().toLowerCase() !== needle) continue;
+      entries.push({
+        id: `ret_${ret.id}`,
+        date: ret.createdAt,
+        label: `Return${ret.reason ? `: ${ret.reason}` : ''}`,
+        debit: 0,
+        credit: ret.dueReduced > 0 ? ret.dueReduced : ret.returnSubtotal,
       });
     }
   } else {
@@ -421,7 +551,7 @@ export function buildPartyLedger(
     });
   }
 
-  entries.sort((a, b) => b.date.localeCompare(a.date));
+  entries.sort((a, b) => compareIsoDesc(a.date, b.date));
   const currentDue =
     snapshot.dues.find((d) => d.type === type && d.partyName.trim().toLowerCase() === needle)
       ?.amount ?? 0;
@@ -506,9 +636,11 @@ function csvEscape(val: string | number | undefined): string {
 }
 
 export function buildSalesCsv(snapshot: KhataSnapshot): string {
-  const header = 'Date,Invoice,Items,Subtotal,Discount,Tax,Total,Paid,Due,Method,Customer,Status';
-  const rows = snapshot.sales.map((s) =>
-    [
+  const header = 'Date,Invoice,Items,Subtotal,Discount,Tax,Total,Paid,Due,Returned,Method,Customer,Status';
+  const rows = snapshot.sales.map((s) => {
+    const returned = getSaleReturnedTotal(snapshot.saleReturns, s.id);
+    const status = s.voided ? 'VOIDED' : returned > 0 ? 'RETURNED' : 'OK';
+    return [
       toLocalDateKey(new Date(s.createdAt)),
       s.id.slice(-6).toUpperCase(),
       s.items.map((i) => `${i.productName} x${i.quantity}`).join('; '),
@@ -518,13 +650,14 @@ export function buildSalesCsv(snapshot: KhataSnapshot): string {
       s.totalAmount,
       s.paidAmount,
       s.dueAmount,
+      returned,
       s.paymentMethod.toUpperCase(),
       s.customerName ?? '',
-      s.voided ? 'VOIDED' : 'OK',
+      status,
     ]
       .map(csvEscape)
-      .join(',')
-  );
+      .join(',');
+  });
   return [header, ...rows].join('\n');
 }
 

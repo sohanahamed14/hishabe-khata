@@ -1,106 +1,385 @@
-import React from 'react';
+import React, { memo, useMemo, useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { buildReceiptText, describeSale, formatDate, formatTaka } from '../../domain/calculations';
-import type { Sale, ShopProfile } from '../../domain/types';
-import { shareText } from '../contactActions';
-import { colors } from '../theme';
+import type { ReturnSaleInput } from '../../application/useCases';
+import {
+  buildReceiptText,
+  describeSale,
+  formatDate,
+  formatTaka,
+  getSaleReturnedQtyByProduct,
+  getSaleReturnedTotal,
+  roundMoney,
+  roundQty,
+} from '../../domain/calculations';
+import type { KhataSnapshot, PaymentMethod, Sale } from '../../domain/types';
+import { MethodChips } from '../components/MethodChips';
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  Input,
+  LoadMoreButton,
+  SearchBar,
+  SectionHeader,
+  SegmentedControl,
+  SheetModal,
+} from '../components/ui';
+import { parseNumberInput, shareText } from '../contactActions';
+import { copy, type Lang } from '../i18n';
+import { colors, radius, shadows } from '../theme';
+
+type SaleFilter = 'all' | 'paid' | 'due' | 'returned' | 'voided';
+const PAGE_SIZE = 25;
 
 interface Props {
-  shop: ShopProfile;
-  sales: Sale[];
+  lang: Lang;
+  snapshot: KhataSnapshot;
   canVoid?: boolean;
+  busy?: boolean;
   onVoid: (saleId: string) => Promise<boolean>;
+  onReturnSale: (input: ReturnSaleInput) => Promise<boolean>;
   onError: (msg: string) => void;
 }
 
-export function SalesHistoryScreen({ shop, sales, canVoid = true, onVoid, onError }: Props) {
+const SaleHistoryRow = memo(function SaleHistoryRow({
+  sale,
+  returnedTotal,
+  canVoid,
+  returnLabel,
+  voidLabel,
+  onShare,
+  onReturn,
+  onVoid,
+}: {
+  sale: Sale;
+  returnedTotal: number;
+  canVoid: boolean;
+  returnLabel: string;
+  voidLabel: string;
+  onShare: (sale: Sale) => void;
+  onReturn: (sale: Sale) => void;
+  onVoid: (sale: Sale) => void;
+}) {
+  return (
+    <Card style={sale.voided ? styles.cardVoided : undefined}>
+      <View style={styles.top}>
+        <View style={styles.flex}>
+          <Text style={[styles.title, sale.voided && styles.strike]} numberOfLines={1}>
+            {describeSale(sale)}
+          </Text>
+          <Text style={styles.meta} numberOfLines={1}>
+            #{sale.id.slice(-6).toUpperCase()} • {formatDate(sale.createdAt)} •{' '}
+            {sale.paymentMethod.toUpperCase()}
+            {sale.customerName ? ` • ${sale.customerName}` : ''}
+          </Text>
+        </View>
+        <View style={styles.amountCol}>
+          <Text style={[styles.amount, sale.voided && styles.strike]}>
+            {formatTaka(sale.totalAmount)}
+          </Text>
+          {sale.voided ? (
+            <Badge label="VOIDED" tone="danger" />
+          ) : returnedTotal > 0 ? (
+            <Badge label={`RET -${formatTaka(returnedTotal)}`} tone="purple" />
+          ) : sale.dueAmount > 0 ? (
+            <Badge label={`DUE ${formatTaka(sale.dueAmount)}`} tone="warning" />
+          ) : (
+            <Badge label="PAID" tone="success" />
+          )}
+        </View>
+      </View>
+
+      <View style={styles.actions}>
+        <Button style={styles.flex} label="Receipt" tone="soft" compact onPress={() => onShare(sale)} />
+        {canVoid && !sale.voided && (
+          <>
+            <Button
+              style={styles.flex}
+              label={returnLabel}
+              tone="info"
+              compact
+              onPress={() => onReturn(sale)}
+            />
+            <Button
+              style={styles.flex}
+              label={voidLabel}
+              tone="danger"
+              compact
+              onPress={() => onVoid(sale)}
+            />
+          </>
+        )}
+      </View>
+    </Card>
+  );
+});
+
+export function SalesHistoryScreen({
+  lang,
+  snapshot,
+  canVoid = true,
+  busy = false,
+  onVoid,
+  onReturnSale,
+  onError,
+}: Props) {
+  const t = copy[lang];
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState<SaleFilter>('all');
+  const [limit, setLimit] = useState(PAGE_SIZE);
+
+  // Partial return modal state
+  const [returningSale, setReturningSale] = useState<Sale | null>(null);
+  const [returnQtyMap, setReturnQtyMap] = useState<Record<string, string>>({});
+  const [refundMethod, setRefundMethod] = useState<PaymentMethod>('cash');
+  const [returnReason, setReturnReason] = useState('');
+
+  const returnedTotalsBySale = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const r of snapshot.saleReturns ?? []) {
+      map.set(r.saleId, roundMoney((map.get(r.saleId) ?? 0) + r.returnSubtotal));
+    }
+    return map;
+  }, [snapshot.saleReturns]);
+
+  const needle = query.trim().toLowerCase();
+  const filteredSales = useMemo(
+    () =>
+      snapshot.sales.filter((s) => {
+        const retTotal = returnedTotalsBySale.get(s.id) ?? 0;
+        if (filter === 'paid' && (s.voided || s.dueAmount > 0 || retTotal > 0)) return false;
+        if (filter === 'due' && (s.voided || s.dueAmount <= 0)) return false;
+        if (filter === 'returned' && retTotal <= 0) return false;
+        if (filter === 'voided' && !s.voided) return false;
+        if (!needle) return true;
+        return (
+          s.id.toLowerCase().includes(needle) ||
+          (s.customerName?.toLowerCase().includes(needle) ?? false) ||
+          s.items.some((i) => i.productName.toLowerCase().includes(needle))
+        );
+      }),
+    [snapshot.sales, returnedTotalsBySale, filter, needle]
+  );
+
+  const visible = filteredSales.slice(0, limit);
+
+  const openReturnModal = (sale: Sale) => {
+    const returned = getSaleReturnedQtyByProduct(snapshot, sale.id);
+    const initial: Record<string, string> = {};
+    for (const item of sale.items) {
+      const rem = Math.max(0, roundQty(item.quantity - (returned.get(item.productId) ?? 0)));
+      initial[item.productId] = rem > 0 ? String(rem) : '0';
+    }
+    setReturnQtyMap(initial);
+    setRefundMethod(sale.paymentMethod);
+    setReturnReason('');
+    setReturningSale(sale);
+  };
+
   const confirmVoid = (sale: Sale) => {
     Alert.alert(
       'Void this sale?',
-      `${describeSale(sale)} — ${formatTaka(sale.totalAmount)}\nStock will be restored and any due removed.`,
+      `${describeSale(sale)} — ${formatTaka(sale.totalAmount)}\nRemaining stock will be restored and remaining due reduced.`,
       [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Void Sale', style: 'destructive', onPress: () => void onVoid(sale.id) },
+        { text: t.cancel, style: 'cancel' },
+        { text: t.voidSale, style: 'destructive', onPress: () => void onVoid(sale.id) },
       ]
     );
   };
 
-  return (
-    <ScrollView contentContainerStyle={styles.container}>
-      <Text style={styles.sectionTitle}>Sales History ({sales.length})</Text>
-      {sales.length === 0 && (
-        <View style={styles.card}>
-          <Text style={styles.meta}>No sales recorded yet.</Text>
-        </View>
-      )}
-      {sales.map((sale) => (
-        <View key={sale.id} style={[styles.card, sale.voided && styles.cardVoided]}>
-          <View style={styles.top}>
-            <View style={styles.flex}>
-              <Text style={[styles.title, sale.voided && styles.strike]} numberOfLines={1}>
-                {describeSale(sale)}
-              </Text>
-              <Text style={styles.meta}>
-                {formatDate(sale.createdAt)} • {sale.paymentMethod.toUpperCase()}
-                {sale.customerName ? ` • ${sale.customerName}` : ''}
-              </Text>
-            </View>
-            <View style={styles.amountCol}>
-              <Text style={[styles.amount, sale.voided && styles.strike]}>{formatTaka(sale.totalAmount)}</Text>
-              {sale.voided ? (
-                <Text style={styles.voidBadge}>VOIDED</Text>
-              ) : sale.dueAmount > 0 ? (
-                <Text style={styles.dueBadge}>Due {formatTaka(sale.dueAmount)}</Text>
-              ) : (
-                <Text style={styles.paidBadge}>PAID</Text>
-              )}
-            </View>
-          </View>
+  const submitReturn = async () => {
+    if (!returningSale) return;
+    const lines: { productId: string; quantity: number }[] = [];
+    for (const item of returningSale.items) {
+      const raw = (returnQtyMap[item.productId] ?? '').trim();
+      if (!raw || raw === '0') continue;
+      const qty = parseNumberInput(raw);
+      if (!Number.isFinite(qty) || qty < 0) {
+        onError(`Enter a valid return quantity for ${item.productName}.`);
+        return;
+      }
+      if (qty > 0) lines.push({ productId: item.productId, quantity: qty });
+    }
+    if (lines.length === 0) {
+      onError('Enter at least one quantity to return.');
+      return;
+    }
+    const ok = await onReturnSale({
+      saleId: returningSale.id,
+      items: lines,
+      paymentMethod: refundMethod,
+      reason: returnReason,
+    });
+    if (ok) setReturningSale(null);
+  };
 
-          <View style={styles.actions}>
-            <Pressable
-              style={styles.shareBtn}
-              onPress={() => void shareText(buildReceiptText(sale, shop), onError)}
-            >
-              <Text style={styles.shareText}>Receipt</Text>
-            </Pressable>
-            {canVoid && !sale.voided && (
-              <Pressable style={styles.voidBtn} onPress={() => confirmVoid(sale)}>
-                <Text style={styles.voidText}>Void</Text>
-              </Pressable>
-            )}
-          </View>
-        </View>
-      ))}
+  const alreadyReturnedForModal = useMemo(
+    () => (returningSale ? getSaleReturnedQtyByProduct(snapshot, returningSale.id) : new Map()),
+    [returningSale, snapshot]
+  );
+
+  const previewRefund = useMemo(() => {
+    if (!returningSale) return 0;
+    const priorTotal = getSaleReturnedTotal(snapshot.saleReturns, returningSale.id);
+    const maxRef = Math.max(0, roundMoney(returningSale.totalAmount - priorTotal));
+    let sum = 0;
+    for (const item of returningSale.items) {
+      const q = parseNumberInput(returnQtyMap[item.productId] ?? '');
+      if (Number.isFinite(q) && q > 0) sum += q * item.unitPrice;
+    }
+    return Math.min(maxRef, roundMoney(sum));
+  }, [returningSale, returnQtyMap, snapshot.saleReturns]);
+
+  return (
+    <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
+      <SectionHeader title={t.salesHistory} count={filteredSales.length} />
+      <SearchBar
+        placeholder="Search invoice, item, or customer…"
+        value={query}
+        onChangeText={(txt) => {
+          setQuery(txt);
+          setLimit(PAGE_SIZE);
+        }}
+      />
+
+      <SegmentedControl<SaleFilter>
+        value={filter}
+        onChange={(f) => {
+          setFilter(f);
+          setLimit(PAGE_SIZE);
+        }}
+        options={[
+          { key: 'all', label: 'All' },
+          { key: 'paid', label: 'Paid' },
+          { key: 'due', label: 'Due' },
+          { key: 'returned', label: 'Ret' },
+          { key: 'voided', label: 'Void' },
+        ]}
+      />
+
+      {visible.length === 0 ? (
+        <EmptyState icon="≡" title="No matching sales" subtitle="Try changing filter or search term." />
+      ) : (
+        <>
+          {visible.map((sale) => (
+            <SaleHistoryRow
+              key={sale.id}
+              sale={sale}
+              returnedTotal={returnedTotalsBySale.get(sale.id) ?? 0}
+              canVoid={canVoid}
+              returnLabel={t.returnSale}
+              voidLabel={t.voidSale}
+              onShare={(s) => void shareText(buildReceiptText(s, snapshot.shop), onError)}
+              onReturn={openReturnModal}
+              onVoid={confirmVoid}
+            />
+          ))}
+          <LoadMoreButton
+            shown={visible.length}
+            total={filteredSales.length}
+            onPress={() => setLimit((prev) => prev + PAGE_SIZE)}
+          />
+        </>
+      )}
+
+      <SheetModal
+        visible={Boolean(returningSale)}
+        title={
+          returningSale
+            ? `Return Items #${returningSale.id.slice(-6).toUpperCase()}`
+            : 'Return Items'
+        }
+        onClose={() => setReturningSale(null)}
+      >
+        {returningSale && (
+          <>
+            <Text style={styles.hint}>
+              Reduces unpaid customer due first; any remaining amount is refunded from the selected wallet.
+            </Text>
+            {returningSale.items.map((item) => {
+              const prev = alreadyReturnedForModal.get(item.productId) ?? 0;
+              const maxQty = Math.max(0, roundQty(item.quantity - prev));
+              return (
+                <View key={item.productId} style={styles.retRow}>
+                  <View style={styles.flex}>
+                    <Text style={styles.retTitle} numberOfLines={1}>
+                      {item.productName}
+                    </Text>
+                    <Text style={styles.meta}>
+                      {formatTaka(item.unitPrice)} • Max return: {maxQty}
+                      {item.unit ? ` ${item.unit}` : ''}
+                    </Text>
+                  </View>
+                  <Input
+                    style={styles.retQtyInput}
+                    placeholder="0"
+                    keyboardType="numeric"
+                    value={returnQtyMap[item.productId] ?? ''}
+                    onChangeText={(txt) =>
+                      setReturnQtyMap((prevMap) => ({ ...prevMap, [item.productId]: txt }))
+                    }
+                  />
+                </View>
+              );
+            })}
+            <Text style={styles.label}>Refund Wallet</Text>
+            <MethodChips value={refundMethod} onChange={setRefundMethod} />
+            <Input
+              placeholder="Reason (optional, e.g. Damaged / Size exchange)"
+              value={returnReason}
+              onChangeText={setReturnReason}
+            />
+            <View style={styles.refundSummary}>
+              <Text style={styles.refundLabel}>Estimated Return Value</Text>
+              <Text style={styles.refundVal}>{formatTaka(previewRefund)}</Text>
+            </View>
+            <Button
+              label={busy ? 'Processing…' : 'Confirm Return'}
+              disabled={busy || previewRefund <= 0}
+              onPress={() => void submitReturn()}
+            />
+          </>
+        )}
+      </SheetModal>
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { padding: 14, gap: 10 },
+  container: { padding: 14, gap: 10, paddingBottom: 28 },
   flex: { flex: 1 },
-  sectionTitle: { fontSize: 16, fontWeight: '800', color: colors.ink },
-  card: {
-    backgroundColor: colors.surface,
-    padding: 12,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: colors.border,
-    gap: 10,
-  },
   cardVoided: { opacity: 0.6 },
   top: { flexDirection: 'row', gap: 8, alignItems: 'center' },
-  title: { fontSize: 14, fontWeight: '700', color: colors.ink },
-  meta: { fontSize: 12, color: colors.muted, marginTop: 2 },
+  title: { fontSize: 14, fontWeight: '800', color: colors.ink },
+  meta: { fontSize: 11, color: colors.muted, marginTop: 2 },
   strike: { textDecorationLine: 'line-through' },
-  amountCol: { alignItems: 'flex-end', gap: 2 },
-  amount: { fontSize: 16, fontWeight: '900', color: colors.ink },
-  voidBadge: { fontSize: 11, fontWeight: '800', color: colors.danger },
-  dueBadge: { fontSize: 11, fontWeight: '800', color: colors.warning },
-  paidBadge: { fontSize: 11, fontWeight: '800', color: colors.success },
-  actions: { flexDirection: 'row', gap: 8 },
-  shareBtn: { flex: 1, backgroundColor: colors.brandYellowSoft, paddingVertical: 8, borderRadius: 8, alignItems: 'center' },
-  shareText: { color: colors.ink, fontWeight: '800', fontSize: 12 },
-  voidBtn: { flex: 1, backgroundColor: colors.dangerSoft, paddingVertical: 8, borderRadius: 8, alignItems: 'center' },
-  voidText: { color: colors.danger, fontWeight: '800', fontSize: 12 },
+  amountCol: { alignItems: 'flex-end', gap: 3 },
+  amount: { fontSize: 15, fontWeight: '900', color: colors.ink },
+  actions: { flexDirection: 'row', gap: 6 },
+  hint: { fontSize: 12, color: colors.muted },
+  label: { fontSize: 12, fontWeight: '700', color: colors.inkMuted },
+  retRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 6,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.bg,
+  },
+  retTitle: { fontSize: 13, fontWeight: '800', color: colors.ink },
+  retQtyInput: { width: 76, textAlign: 'center' },
+  refundSummary: {
+    backgroundColor: colors.surfaceAlt,
+    borderRadius: radius.sm,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: colors.border,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    ...shadows.sm,
+  },
+  refundLabel: { fontSize: 13, fontWeight: '700', color: colors.inkMuted },
+  refundVal: { fontSize: 18, fontWeight: '900', color: colors.blue },
 });

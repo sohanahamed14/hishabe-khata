@@ -1,14 +1,27 @@
-import React, { useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { QuickSaleInput, RecordSaleInput } from '../../application/useCases';
-import { buildReceiptText, formatTaka } from '../../domain/calculations';
+import { buildReceiptText, formatTaka, roundMoney, roundQty } from '../../domain/calculations';
 import type { Contact, PaymentMethod, Product, Sale, ShopProfile } from '../../domain/types';
 import { ContactPicker } from '../components/ContactPicker';
 import { MethodChips } from '../components/MethodChips';
-import { parseNumberInput, shareText } from '../contactActions';
-import { colors } from '../theme';
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  Input,
+  LoadMoreButton,
+  SearchBar,
+  SegmentedControl,
+  SheetModal,
+} from '../components/ui';
+import { openWhatsApp, parseNumberInput, shareText } from '../contactActions';
+import { copy, type Lang } from '../i18n';
+import { colors, radius, shadows } from '../theme';
 
 interface Props {
+  lang: Lang;
   shop: ShopProfile;
   products: Product[];
   contacts: Contact[];
@@ -26,8 +39,56 @@ interface CartLine {
 }
 
 type PosMode = 'catalog' | 'quick';
+const PAGE_SIZE = 20;
+const FRACTIONAL_UNITS = new Set(['kg', 'g', 'l', 'ltr', 'liter', 'litre']);
+
+function stepForUnit(unit?: string): number {
+  return unit && FRACTIONAL_UNITS.has(unit.trim().toLowerCase()) ? 0.5 : 1;
+}
+
+const ProductRow = memo(function ProductRow({
+  product,
+  inCartQty,
+  onAdd,
+}: {
+  product: Product;
+  inCartQty: number;
+  onAdd: (product: Product) => void;
+}) {
+  const out = product.stock <= 0;
+  return (
+    <Pressable
+      style={({ pressed }) => [
+        styles.productCard,
+        out && styles.productOut,
+        inCartQty > 0 && styles.productSelected,
+        pressed && !out && styles.pressed,
+      ]}
+      onPress={() => onAdd(product)}
+    >
+      <View style={styles.flex}>
+        <View style={styles.nameRow}>
+          <Text style={styles.productName} numberOfLines={1}>
+            {product.name}
+          </Text>
+          {inCartQty > 0 && <Badge label={`×${inCartQty}`} tone="info" />}
+        </View>
+        <Text style={styles.productMeta} numberOfLines={1}>
+          {product.category}
+          {product.barcode ? ` • #${product.barcode}` : ''} •{' '}
+          {out ? 'OUT OF STOCK' : `${product.stock} ${product.unit ?? 'pcs'}`}
+        </Text>
+      </View>
+      <Text style={styles.price}>{formatTaka(product.sellPrice)}</Text>
+      <View style={[styles.addPill, out && styles.addPillOut]}>
+        <Text style={styles.addPillText}>+</Text>
+      </View>
+    </Pressable>
+  );
+});
 
 export function PosScreen({
+  lang,
   shop,
   products,
   contacts,
@@ -38,8 +99,11 @@ export function PosScreen({
   onDismissReceipt,
   onError,
 }: Props) {
+  const t = copy[lang];
   const [posMode, setPosMode] = useState<PosMode>('catalog');
   const [query, setQuery] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('All');
+  const [limit, setLimit] = useState(PAGE_SIZE);
   const [cart, setCart] = useState<CartLine[]>([]);
   const [discount, setDiscount] = useState('');
   const [taxRate, setTaxRate] = useState('');
@@ -57,12 +121,27 @@ export function PosScreen({
   const [quickCustomer, setQuickCustomer] = useState('');
   const [quickPhone, setQuickPhone] = useState('');
 
-  // Keep cart lines valid if products are deleted or stock decreases externally.
+  const productById = useMemo(() => {
+    const map = new Map<string, Product>();
+    for (const p of products) map.set(p.id, p);
+    return map;
+  }, [products]);
+
+  const categories = useMemo(() => {
+    const set = new Set<string>(['All']);
+    for (const p of products) {
+      if (p.category?.trim()) set.add(p.category.trim());
+    }
+    return [...set];
+  }, [products]);
+
+  const activeCategory = categories.includes(categoryFilter) ? categoryFilter : 'All';
+
   useEffect(() => {
     setCart((prev) => {
       const next = prev
         .map((line) => {
-          const prod = products.find((p) => p.id === line.productId);
+          const prod = productById.get(line.productId);
           if (!prod || prod.stock <= 0) return null;
           return { ...line, qty: Math.min(prod.stock, line.qty) };
         })
@@ -75,64 +154,99 @@ export function PosScreen({
       }
       return next;
     });
-  }, [products]);
+  }, [productById]);
 
-  const find = (id: string) => products.find((p) => p.id === id);
+  const cartQtyMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const line of cart) map.set(line.productId, line.qty);
+    return map;
+  }, [cart]);
+
   const needle = query.trim().toLowerCase();
-  const visible = products.filter(
-    (p) =>
-      p.name.toLowerCase().includes(needle) ||
-      p.sku.toLowerCase().includes(needle) ||
-      (p.barcode?.toLowerCase().includes(needle) ?? false)
+  const filteredProducts = useMemo(
+    () =>
+      products.filter((p) => {
+        if (activeCategory !== 'All' && p.category !== activeCategory) return false;
+        if (!needle) return true;
+        return (
+          p.name.toLowerCase().includes(needle) ||
+          p.sku.toLowerCase().includes(needle) ||
+          p.category.toLowerCase().includes(needle) ||
+          (p.barcode?.toLowerCase().includes(needle) ?? false)
+        );
+      }),
+    [products, activeCategory, needle]
   );
-  const exactBarcodeMatch = needle
-    ? products.find(
-        (p) =>
-          p.stock > 0 &&
-          (p.barcode?.toLowerCase() === needle || p.sku.toLowerCase() === needle)
-      )
-    : undefined;
 
-  const subtotal = cart.reduce((sum, l) => sum + (find(l.productId)?.sellPrice ?? 0) * l.qty, 0);
+  const visibleProducts = filteredProducts.slice(0, limit);
+
+  const exactBarcodeMatch = useMemo(
+    () =>
+      needle
+        ? products.find(
+            (p) =>
+              p.stock > 0 &&
+              (p.barcode?.toLowerCase() === needle || p.sku.toLowerCase() === needle)
+          )
+        : undefined,
+    [products, needle]
+  );
+
+  const subtotal = roundMoney(
+    cart.reduce((sum, l) => sum + (productById.get(l.productId)?.sellPrice ?? 0) * l.qty, 0)
+  );
   const rawDiscount = discount.trim() === '' ? 0 : parseNumberInput(discount);
-  const discountValue = Number.isFinite(rawDiscount) ? Math.min(subtotal, Math.max(0, rawDiscount)) : 0;
-  const afterDiscount = subtotal - discountValue;
+  const discountValue = Number.isFinite(rawDiscount)
+    ? roundMoney(Math.min(subtotal, Math.max(0, rawDiscount)))
+    : 0;
+  const afterDiscount = roundMoney(subtotal - discountValue);
   const rawTax = taxRate.trim() === '' ? 0 : parseNumberInput(taxRate);
   const taxPct = Number.isFinite(rawTax) ? Math.max(0, Math.min(100, rawTax)) : 0;
   const taxAmt = Math.round((afterDiscount * taxPct) / 100);
-  const total = afterDiscount + taxAmt;
+  const total = roundMoney(afterDiscount + taxAmt);
   const rawPaid = paid.trim() === '' ? total : parseNumberInput(paid);
-  const paidValue = Number.isFinite(rawPaid) ? Math.min(total, Math.max(0, rawPaid)) : 0;
-  const changeBack = Number.isFinite(rawPaid) && rawPaid > total ? rawPaid - total : 0;
-  const due = total - paidValue;
+  const paidValue = Number.isFinite(rawPaid)
+    ? roundMoney(Math.min(total, Math.max(0, rawPaid)))
+    : 0;
+  const changeBack = Number.isFinite(rawPaid) && rawPaid > total ? roundMoney(rawPaid - total) : 0;
+  const due = roundMoney(total - paidValue);
 
   const rawQAmt = quickAmount.trim() === '' ? 0 : parseNumberInput(quickAmount);
-  const qAmt = Number.isFinite(rawQAmt) ? Math.max(0, rawQAmt) : 0;
+  const qAmt = Number.isFinite(rawQAmt) ? roundMoney(Math.max(0, rawQAmt)) : 0;
   const rawQTax = quickTax.trim() === '' ? 0 : parseNumberInput(quickTax);
   const qTaxPct = Number.isFinite(rawQTax) ? Math.max(0, Math.min(100, rawQTax)) : 0;
   const qTaxAmt = Math.round((qAmt * qTaxPct) / 100);
-  const qTotal = qAmt + qTaxAmt;
+  const qTotal = roundMoney(qAmt + qTaxAmt);
   const rawQPaid = quickPaid.trim() === '' ? qTotal : parseNumberInput(quickPaid);
-  const qPaidVal = Number.isFinite(rawQPaid) ? Math.min(qTotal, Math.max(0, rawQPaid)) : 0;
-  const qChangeBack = Number.isFinite(rawQPaid) && rawQPaid > qTotal ? rawQPaid - qTotal : 0;
-  const qDue = qTotal - qPaidVal;
+  const qPaidVal = Number.isFinite(rawQPaid)
+    ? roundMoney(Math.min(qTotal, Math.max(0, rawQPaid)))
+    : 0;
+  const qChangeBack =
+    Number.isFinite(rawQPaid) && rawQPaid > qTotal ? roundMoney(rawQPaid - qTotal) : 0;
+  const qDue = roundMoney(qTotal - qPaidVal);
 
-  const addToCart = (product: Product) => {
+  const addToCart = useCallback((product: Product) => {
     if (product.stock <= 0) return;
     setCart((prev) => {
       const existing = prev.find((l) => l.productId === product.id);
       if (!existing) return [...prev, { productId: product.id, qty: Math.min(product.stock, 1) }];
       return prev.map((l) =>
-        l.productId === product.id ? { ...l, qty: Math.min(product.stock, l.qty + 1) } : l
+        l.productId === product.id
+          ? { ...l, qty: roundQty(Math.min(product.stock, l.qty + 1)) }
+          : l
       );
     });
-  };
+  }, []);
 
   const changeQty = (productId: string, delta: number) => {
-    const stock = find(productId)?.stock ?? 0;
+    const stock = productById.get(productId)?.stock ?? 0;
     setCart((prev) =>
       prev
-        .map((l) => (l.productId === productId ? { ...l, qty: Math.min(stock, l.qty + delta) } : l))
+        .map((l) =>
+          l.productId === productId
+            ? { ...l, qty: roundQty(Math.min(stock, l.qty + delta)) }
+            : l
+        )
         .filter((l) => l.qty > 0)
     );
   };
@@ -206,80 +320,44 @@ export function PosScreen({
     }
   };
 
-  const shareReceipt = (sale: Sale) => {
-    void shareText(buildReceiptText(sale, shop), onError);
-  };
+  const receiptText = lastSale ? buildReceiptText(lastSale, shop) : '';
 
   return (
     <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-      {lastSale && (
-        <View style={styles.receipt}>
-          <Text style={styles.receiptTitle}>Sale saved ✓  {formatTaka(lastSale.totalAmount)}</Text>
-          <Text style={styles.receiptSub}>
-            Paid {formatTaka(lastSale.paidAmount)}
-            {lastSale.dueAmount > 0 ? ` • Due ${formatTaka(lastSale.dueAmount)}` : ''}
-          </Text>
-          <View style={styles.row}>
-            <Pressable style={styles.receiptBtn} onPress={() => shareReceipt(lastSale)}>
-              <Text style={styles.receiptBtnText}>Share Receipt</Text>
-            </Pressable>
-            <Pressable style={styles.receiptBtnDark} onPress={onDismissReceipt}>
-              <Text style={styles.receiptBtnDarkText}>New Sale</Text>
-            </Pressable>
-          </View>
-        </View>
-      )}
-
-      <View style={styles.segment}>
-        <Pressable
-          style={[styles.segBtn, posMode === 'catalog' && styles.segBtnActive]}
-          onPress={() => setPosMode('catalog')}
-        >
-          <Text style={[styles.segText, posMode === 'catalog' && styles.segTextActive]}>
-            Catalog POS
-          </Text>
-        </Pressable>
-        <Pressable
-          style={[styles.segBtn, posMode === 'quick' && styles.segBtnActive]}
-          onPress={() => setPosMode('quick')}
-        >
-          <Text style={[styles.segText, posMode === 'quick' && styles.segTextActive]}>
-            Quick Tally
-          </Text>
-        </Pressable>
-      </View>
+      <SegmentedControl<PosMode>
+        value={posMode}
+        onChange={setPosMode}
+        options={[
+          { key: 'catalog', label: t.catalogPos },
+          { key: 'quick', label: t.quickTally },
+        ]}
+      />
 
       {posMode === 'quick' ? (
-        <View style={styles.card}>
+        <Card>
           <Text style={styles.cardTitle}>Quick Tally Sale (No Inventory Needed)</Text>
-          <TextInput
-            style={styles.input}
+          <Input
             placeholder="Sale Amount (৳)"
-            placeholderTextColor={colors.muted}
             keyboardType="numeric"
             value={quickAmount}
             onChangeText={setQuickAmount}
           />
-          <TextInput
-            style={styles.input}
+          <Input
             placeholder="Item / Note (optional, e.g. Misc Grocery)"
-            placeholderTextColor={colors.muted}
             value={quickItem}
             onChangeText={setQuickItem}
           />
           <View style={styles.row}>
-            <TextInput
-              style={[styles.input, styles.flex]}
+            <Input
+              style={styles.flex}
               placeholder="VAT/Tax % (opt)"
-              placeholderTextColor={colors.muted}
               keyboardType="numeric"
               value={quickTax}
               onChangeText={setQuickTax}
             />
-            <TextInput
-              style={[styles.input, styles.flex]}
-              placeholder={`Paid ৳ (full ${qTotal})`}
-              placeholderTextColor={colors.muted}
+            <Input
+              style={styles.flex}
+              placeholder={`Paid ৳ (${qTotal})`}
               keyboardType="numeric"
               value={quickPaid}
               onChangeText={setQuickPaid}
@@ -289,11 +367,15 @@ export function PosScreen({
           <MethodChips value={quickMethod} onChange={setQuickMethod} />
 
           {qChangeBack > 0 && (
-            <Text style={styles.changeHint}>Return Change: {formatTaka(qChangeBack)}</Text>
+            <Badge label={`Return Change: ${formatTaka(qChangeBack)}`} tone="success" />
           )}
           {qDue > 0 && (
-            <Text style={styles.dueWarn}>{formatTaka(qDue)} will be added to customer Due Book</Text>
+            <Badge
+              label={`${formatTaka(qDue)} will be added to Due Book`}
+              tone="danger"
+            />
           )}
+
           <ContactPicker
             contacts={contacts}
             type="customer"
@@ -305,36 +387,35 @@ export function PosScreen({
               setQuickPhone(c.phone);
             }}
           />
-          <TextInput
-            style={styles.input}
+          <Input
             placeholder="Customer Phone (opt)"
-            placeholderTextColor={colors.muted}
             keyboardType="phone-pad"
             value={quickPhone}
             onChangeText={setQuickPhone}
           />
 
           <View style={styles.totals}>
-            {qTaxAmt > 0 && <TotalLine label={`VAT/Tax (${qTaxPct}%)`} value={`+${formatTaka(qTaxAmt)}`} />}
+            {qTaxAmt > 0 && (
+              <TotalLine label={`VAT/Tax (${qTaxPct}%)`} value={`+${formatTaka(qTaxAmt)}`} />
+            )}
             <TotalLine label="Total Bill" value={formatTaka(qTotal)} strong />
           </View>
 
-          <Pressable
-            style={[styles.checkoutBtn, busy && styles.disabled]}
+          <Button
+            label={busy ? 'Saving…' : t.saveQuickSale}
             disabled={busy}
             onPress={() => void handleConfirmQuick()}
-          >
-            <Text style={styles.checkoutText}>{busy ? 'Saving…' : 'Save Quick Sale'}</Text>
-          </Pressable>
-        </View>
+          />
+        </Card>
       ) : (
         <>
-          <TextInput
-            style={styles.input}
+          <SearchBar
             placeholder="Search name, SKU, or scan barcode…"
-            placeholderTextColor={colors.muted}
             value={query}
-            onChangeText={setQuery}
+            onChangeText={(txt) => {
+              setQuery(txt);
+              setLimit(PAGE_SIZE);
+            }}
             onSubmitEditing={() => {
               if (exactBarcodeMatch) {
                 addToCart(exactBarcodeMatch);
@@ -342,71 +423,80 @@ export function PosScreen({
               }
             }}
           />
+
           {exactBarcodeMatch && (
-            <Pressable
-              style={styles.barcodeQuickAdd}
+            <Button
+              label={`+ Add "${exactBarcodeMatch.name}" (${exactBarcodeMatch.barcode ?? exactBarcodeMatch.sku})`}
+              compact
               onPress={() => {
                 addToCart(exactBarcodeMatch);
                 setQuery('');
               }}
+            />
+          )}
+
+          {categories.length > 2 && (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.chipStrip}
             >
-              <Text style={styles.barcodeQuickText}>
-                Add "{exactBarcodeMatch.name}" by Barcode ({exactBarcodeMatch.barcode ?? exactBarcodeMatch.sku})
-              </Text>
-            </Pressable>
-          )}
-          {products.length === 0 && (
-            <View style={styles.card}>
-              <Text style={styles.productMeta}>
-                No products in Stock yet. Add products in Stock or switch to Quick Tally.
-              </Text>
-            </View>
-          )}
-          {visible.map((product) => {
-            const out = product.stock <= 0;
-            return (
-              <Pressable
-                key={product.id}
-                style={[styles.productCard, out && styles.productOut]}
-                onPress={() => addToCart(product)}
-              >
-                <View style={styles.flex}>
-                  <Text style={styles.productName}>{product.name}</Text>
-                  <Text style={styles.productMeta}>
-                    {product.category}
-                    {product.barcode ? ` • #${product.barcode}` : ''} •{' '}
-                    {out ? 'OUT OF STOCK' : `Stock: ${product.stock}${product.unit ? ` ${product.unit}` : ''}`}
+              {categories.map((cat) => (
+                <Pressable
+                  key={cat}
+                  style={[styles.catChip, activeCategory === cat && styles.catChipActive]}
+                  onPress={() => {
+                    setCategoryFilter(cat);
+                    setLimit(PAGE_SIZE);
+                  }}
+                >
+                  <Text style={[styles.catChipText, activeCategory === cat && styles.catChipTextActive]}>
+                    {cat}
                   </Text>
-                </View>
-                <Text style={styles.price}>{formatTaka(product.sellPrice)}</Text>
-                <View style={styles.addPill}>
-                  <Text style={styles.addPillText}>+</Text>
-                </View>
-              </Pressable>
-            );
-          })}
+                </Pressable>
+              ))}
+            </ScrollView>
+          )}
 
           {cart.length > 0 && (
-            <View style={styles.card}>
-              <Text style={styles.cardTitle}>Cart ({cart.length})</Text>
+            <Card style={styles.cartCard}>
+              <View style={styles.cartHeader}>
+                <Text style={styles.cardTitle}>
+                  Cart ({cart.length}) • {formatTaka(total)}
+                </Text>
+                <Pressable onPress={() => setCart([])}>
+                  <Text style={styles.clearCartText}>Clear</Text>
+                </Pressable>
+              </View>
+
               {cart.map((line) => {
-                const product = find(line.productId);
+                const product = productById.get(line.productId);
                 if (!product) return null;
+                const step = stepForUnit(product.unit);
                 return (
                   <View key={line.productId} style={styles.cartRow}>
                     <View style={styles.flex}>
-                      <Text style={styles.productName}>{product.name}</Text>
+                      <Text style={styles.productName} numberOfLines={1}>
+                        {product.name}
+                      </Text>
                       <Text style={styles.productMeta}>
                         {formatTaka(product.sellPrice)} × {line.qty}
-                        {product.unit ? ` ${product.unit}` : ''} = {formatTaka(product.sellPrice * line.qty)}
+                        {product.unit ? ` ${product.unit}` : ''} ={' '}
+                        {formatTaka(roundMoney(product.sellPrice * line.qty))}
                       </Text>
                     </View>
                     <View style={styles.stepper}>
-                      <Pressable style={styles.stepBtn} onPress={() => changeQty(line.productId, -1)}>
-                        <Text style={styles.stepBtnText}>-</Text>
+                      <Pressable
+                        style={styles.stepBtn}
+                        onPress={() => changeQty(line.productId, -step)}
+                      >
+                        <Text style={styles.stepBtnText}>−</Text>
                       </Pressable>
                       <Text style={styles.qtyVal}>{line.qty}</Text>
-                      <Pressable style={styles.stepBtn} onPress={() => changeQty(line.productId, 1)}>
+                      <Pressable
+                        style={styles.stepBtn}
+                        onPress={() => changeQty(line.productId, step)}
+                      >
                         <Text style={styles.stepBtnText}>+</Text>
                       </Pressable>
                     </View>
@@ -415,26 +505,23 @@ export function PosScreen({
               })}
 
               <View style={styles.row}>
-                <TextInput
-                  style={[styles.input, styles.flex]}
+                <Input
+                  style={styles.flex}
                   placeholder="Discount ৳"
-                  placeholderTextColor={colors.muted}
                   keyboardType="numeric"
                   value={discount}
                   onChangeText={setDiscount}
                 />
-                <TextInput
-                  style={[styles.input, styles.flex]}
-                  placeholder="VAT % (opt)"
-                  placeholderTextColor={colors.muted}
+                <Input
+                  style={styles.flex}
+                  placeholder="VAT %"
                   keyboardType="numeric"
                   value={taxRate}
                   onChangeText={setTaxRate}
                 />
-                <TextInput
-                  style={[styles.input, styles.flex]}
-                  placeholder={`Paid ৳ (${total})`}
-                  placeholderTextColor={colors.muted}
+                <Input
+                  style={styles.flex}
+                  placeholder={`Paid (${total})`}
                   keyboardType="numeric"
                   value={paid}
                   onChangeText={setPaid}
@@ -444,11 +531,15 @@ export function PosScreen({
               <MethodChips value={method} onChange={setMethod} />
 
               {changeBack > 0 && (
-                <Text style={styles.changeHint}>Return Change: {formatTaka(changeBack)}</Text>
+                <Badge label={`Return Change: ${formatTaka(changeBack)}`} tone="success" />
               )}
               {due > 0 && (
-                <Text style={styles.dueWarn}>{formatTaka(due)} will be added to customer Due Book</Text>
+                <Badge
+                  label={`${formatTaka(due)} will be added to Due Book`}
+                  tone="danger"
+                />
               )}
+
               <ContactPicker
                 contacts={contacts}
                 type="customer"
@@ -460,10 +551,8 @@ export function PosScreen({
                   setCustomerPhone(c.phone);
                 }}
               />
-              <TextInput
-                style={styles.input}
+              <Input
                 placeholder="Customer Phone (opt)"
-                placeholderTextColor={colors.muted}
                 keyboardType="phone-pad"
                 value={customerPhone}
                 onChangeText={setCustomerPhone}
@@ -471,22 +560,80 @@ export function PosScreen({
 
               <View style={styles.totals}>
                 <TotalLine label="Subtotal" value={formatTaka(subtotal)} />
-                {discountValue > 0 && <TotalLine label="Discount" value={`-${formatTaka(discountValue)}`} />}
-                {taxAmt > 0 && <TotalLine label={`VAT/Tax (${taxPct}%)`} value={`+${formatTaka(taxAmt)}`} />}
+                {discountValue > 0 && (
+                  <TotalLine label="Discount" value={`-${formatTaka(discountValue)}`} />
+                )}
+                {taxAmt > 0 && (
+                  <TotalLine label={`VAT/Tax (${taxPct}%)`} value={`+${formatTaka(taxAmt)}`} />
+                )}
                 <TotalLine label="Total Bill" value={formatTaka(total)} strong />
               </View>
 
-              <Pressable
-                style={[styles.checkoutBtn, busy && styles.disabled]}
+              <Button
+                label={busy ? 'Saving…' : `${t.confirmSale} (${formatTaka(total)})`}
                 disabled={busy}
                 onPress={() => void handleConfirm()}
-              >
-                <Text style={styles.checkoutText}>{busy ? 'Saving…' : 'Confirm Sale'}</Text>
-              </Pressable>
-            </View>
+              />
+            </Card>
+          )}
+
+          {products.length === 0 ? (
+            <EmptyState
+              icon="◫"
+              title="No products in Stock yet"
+              subtitle="Add products in Stock or switch to Quick Tally."
+            />
+          ) : visibleProducts.length === 0 ? (
+            <EmptyState icon="⌕" title="No matching products" subtitle="Try another search or category." />
+          ) : (
+            <>
+              {visibleProducts.map((product) => (
+                <ProductRow
+                  key={product.id}
+                  product={product}
+                  inCartQty={cartQtyMap.get(product.id) ?? 0}
+                  onAdd={addToCart}
+                />
+              ))}
+              <LoadMoreButton
+                shown={visibleProducts.length}
+                total={filteredProducts.length}
+                onPress={() => setLimit((prev) => prev + PAGE_SIZE)}
+              />
+            </>
           )}
         </>
       )}
+
+      <SheetModal
+        visible={Boolean(lastSale)}
+        title={`Sale Saved ✓ ${lastSale ? formatTaka(lastSale.totalAmount) : ''}`}
+        onClose={onDismissReceipt}
+      >
+        {lastSale && (
+          <>
+            <View style={styles.receiptPaper}>
+              <Text style={styles.receiptText}>{receiptText}</Text>
+            </View>
+            <View style={styles.row}>
+              <Button
+                style={styles.flex}
+                label={t.shareReceipt}
+                onPress={() => void shareText(receiptText, onError)}
+              />
+              {lastSale.customerPhone ? (
+                <Button
+                  style={styles.flex}
+                  label="WhatsApp"
+                  tone="success"
+                  onPress={() => void openWhatsApp(lastSale.customerPhone!, receiptText, onError)}
+                />
+              ) : null}
+            </View>
+            <Button label={t.newSale} tone="dark" onPress={onDismissReceipt} />
+          </>
+        )}
+      </SheetModal>
     </ScrollView>
   );
 }
@@ -501,93 +648,86 @@ function TotalLine({ label, value, strong }: { label: string; value: string; str
 }
 
 const styles = StyleSheet.create({
-  container: { padding: 14, gap: 10 },
+  container: { padding: 14, gap: 10, paddingBottom: 28 },
   flex: { flex: 1 },
   row: { flexDirection: 'row', gap: 8 },
-  segment: { flexDirection: 'row', backgroundColor: colors.surface, borderRadius: 10, padding: 4, borderWidth: 1, borderColor: colors.border },
-  segBtn: { flex: 1, paddingVertical: 9, borderRadius: 8, alignItems: 'center' },
-  segBtnActive: { backgroundColor: colors.brandYellow },
-  segText: { fontSize: 12, fontWeight: '700', color: colors.muted },
-  segTextActive: { color: colors.ink, fontWeight: '800' },
-  receipt: {
-    backgroundColor: colors.successSoft,
-    padding: 12,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#86EFAC',
-    gap: 8,
-  },
-  receiptTitle: { fontSize: 15, fontWeight: '900', color: colors.success },
-  receiptSub: { fontSize: 12, color: colors.ink },
-  receiptBtn: { flex: 1, backgroundColor: colors.brandYellow, paddingVertical: 10, borderRadius: 8, alignItems: 'center' },
-  receiptBtnText: { color: colors.ink, fontWeight: '800' },
-  receiptBtnDark: { flex: 1, backgroundColor: colors.ink, paddingVertical: 10, borderRadius: 8, alignItems: 'center' },
-  receiptBtnDarkText: { color: '#FFFFFF', fontWeight: '800' },
-  input: {
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 9,
-    backgroundColor: colors.surface,
-    color: colors.ink,
-  },
-  barcodeQuickAdd: {
-    backgroundColor: colors.brandYellow,
+  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  cardTitle: { fontSize: 14, fontWeight: '800', color: colors.ink },
+  chipStrip: { gap: 6, paddingVertical: 2 },
+  catChip: {
     paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: 8,
-    alignItems: 'center',
+    paddingVertical: 6,
+    borderRadius: radius.pill,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
   },
-  barcodeQuickText: { color: colors.ink, fontWeight: '900', fontSize: 12 },
+  catChipActive: { backgroundColor: colors.ink, borderColor: colors.ink },
+  catChipText: { fontSize: 11, fontWeight: '700', color: colors.inkMuted },
+  catChipTextActive: { color: colors.brandYellow, fontWeight: '900' },
   productCard: {
     backgroundColor: colors.surface,
     padding: 12,
-    borderRadius: 10,
+    borderRadius: radius.md,
     borderWidth: 1,
     borderColor: colors.border,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
+    ...shadows.sm,
   },
+  productSelected: { borderColor: colors.brandYellowDark, backgroundColor: '#FFFBEB' },
   productOut: { opacity: 0.45 },
-  productName: { fontSize: 14, fontWeight: '700', color: colors.ink },
-  productMeta: { fontSize: 12, color: colors.muted, marginTop: 2 },
-  price: { fontSize: 15, fontWeight: '800', color: colors.ink },
-  addPill: { width: 30, height: 30, borderRadius: 15, backgroundColor: colors.brandYellow, alignItems: 'center', justifyContent: 'center' },
-  addPillText: { fontSize: 18, fontWeight: '900', color: colors.ink },
-  card: {
-    backgroundColor: colors.surface,
-    padding: 14,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: colors.border,
-    gap: 10,
-  },
-  cardTitle: { fontSize: 14, fontWeight: '800', color: colors.ink },
-  cartRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  stepper: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  stepBtn: {
+  pressed: { opacity: 0.85 },
+  productName: { fontSize: 14, fontWeight: '700', color: colors.ink, flexShrink: 1 },
+  productMeta: { fontSize: 11, color: colors.muted, marginTop: 2 },
+  price: { fontSize: 15, fontWeight: '900', color: colors.ink },
+  addPill: {
     width: 32,
     height: 32,
-    borderRadius: 8,
-    backgroundColor: colors.bg,
-    borderWidth: 1,
-    borderColor: colors.border,
+    borderRadius: 10,
+    backgroundColor: colors.brandYellow,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  stepBtnText: { fontSize: 18, fontWeight: '800', color: colors.ink },
-  qtyVal: { fontSize: 15, fontWeight: '800', color: colors.ink, minWidth: 22, textAlign: 'center' },
-  changeHint: { fontSize: 12, fontWeight: '800', color: colors.success },
-  dueWarn: { fontSize: 12, fontWeight: '700', color: colors.danger },
+  addPillOut: { backgroundColor: colors.border },
+  addPillText: { fontSize: 19, fontWeight: '900', color: colors.ink },
+  cartCard: { borderColor: colors.brandYellowDark, borderWidth: 1.5 },
+  cartHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  clearCartText: { color: colors.danger, fontSize: 12, fontWeight: '800' },
+  cartRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 4,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.bg,
+  },
+  stepper: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  stepBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: radius.sm,
+    backgroundColor: colors.bg,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stepBtnText: { fontSize: 17, fontWeight: '900', color: colors.ink },
+  qtyVal: { fontSize: 14, fontWeight: '900', color: colors.ink, minWidth: 26, textAlign: 'center' },
   totals: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 8, gap: 4 },
   totalLine: { flexDirection: 'row', justifyContent: 'space-between' },
   totalLabel: { fontSize: 13, color: colors.muted },
   totalValue: { fontSize: 13, color: colors.ink, fontWeight: '700' },
-  totalLabelStrong: { fontSize: 15, fontWeight: '800', color: colors.ink },
+  totalLabelStrong: { fontSize: 15, fontWeight: '900', color: colors.ink },
   totalValueStrong: { fontSize: 18, fontWeight: '900', color: colors.success },
-  checkoutBtn: { backgroundColor: colors.brandYellow, paddingVertical: 13, borderRadius: 10, alignItems: 'center' },
-  checkoutText: { color: colors.ink, fontWeight: '900', fontSize: 15 },
-  disabled: { opacity: 0.45 },
+  receiptPaper: {
+    backgroundColor: colors.surfaceAlt,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radius.md,
+    padding: 14,
+  },
+  receiptText: { fontFamily: 'monospace', fontSize: 12, color: colors.ink, lineHeight: 18 },
 });

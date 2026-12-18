@@ -1,15 +1,15 @@
 import React, { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { formatTaka } from '../../domain/calculations';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { formatTaka, roundMoney } from '../../domain/calculations';
+import { Badge, Card, Input } from '../components/ui';
 import { parseNumberInput } from '../contactActions';
-import { colors } from '../theme';
+import { colors, radius, shadows } from '../theme';
 
 const BINARY_OPS = new Set(['÷', '×', '−', '+']);
 
 export function evaluateExpression(expr: string): string {
   const cleaned = expr.replace(/×/g, '*').replace(/÷/g, '/').replace(/−/g, '-').trim();
   if (!cleaned || !/^[0-9+\-*/.%() ]+$/.test(cleaned)) return '';
-  // Incomplete trailing binary operator while user is still typing: show blank instead of Error.
   if (/[+\-*/]$/.test(cleaned)) return '';
 
   const tokens = cleaned.match(/(\d+\.?\d*|\.\d+|[+\-*/%()])/g);
@@ -41,7 +41,6 @@ export function evaluateExpression(expr: string): string {
     return Number.isFinite(n) ? n : NaN;
   };
 
-  // Supports postfix percent (e.g. 10% -> 0.1) so 500 * 10% = 50 and 200% = 2.
   const parsePostfix = (): { value: number; isPercent: boolean } => {
     let val = parsePrimary();
     let isPercent = false;
@@ -78,7 +77,6 @@ export function evaluateExpression(expr: string): string {
     while (tokens[pos] === '+' || tokens[pos] === '-') {
       const op = tokens[pos++];
       const right = parseFactor();
-      // Shop calculator convention: 500 + 10% = 550, 500 - 10% = 450.
       const delta = right.isPercent ? left * right.value : right.value;
       left = op === '+' ? left + delta : left - delta;
     }
@@ -115,7 +113,7 @@ export function CalculatorScreen() {
     Number.isFinite(parsedGiven) &&
     parsedBill >= 0 &&
     parsedGiven >= 0
-      ? parsedGiven - parsedBill
+      ? roundMoney(parsedGiven - parsedBill)
       : null;
 
   const pressKey = (key: string) => {
@@ -171,14 +169,28 @@ export function CalculatorScreen() {
           <View key={idx} style={styles.keyRow}>
             {row.map((k) => {
               const isOp = BINARY_OPS.has(k);
+              const isClear = k === 'C' || k === '⌫';
               const isEq = k === '=';
               return (
                 <Pressable
                   key={k}
-                  style={[styles.key, isOp && styles.keyOp, isEq && styles.keyEq]}
+                  style={({ pressed }) => [
+                    styles.key,
+                    isOp && styles.keyOp,
+                    isClear && styles.keyClear,
+                    isEq && styles.keyEq,
+                    pressed && styles.keyPressed,
+                  ]}
                   onPress={() => pressKey(k)}
                 >
-                  <Text style={[styles.keyText, isOp && styles.keyTextOp, isEq && styles.keyTextEq]}>
+                  <Text
+                    style={[
+                      styles.keyText,
+                      isOp && styles.keyTextOp,
+                      isClear && styles.keyTextClear,
+                      isEq && styles.keyTextEq,
+                    ]}
+                  >
                     {k}
                   </Text>
                 </Pressable>
@@ -188,75 +200,71 @@ export function CalculatorScreen() {
         ))}
       </View>
 
-      <View style={styles.card}>
+      <Card>
         <Text style={styles.cardTitle}>Quick Change Helper</Text>
         <View style={styles.keyRow}>
-          <TextInput
-            style={[styles.input, styles.flex]}
+          <Input
+            style={styles.flex}
             placeholder="Bill Amount (৳)"
-            placeholderTextColor={colors.muted}
             keyboardType="numeric"
             value={bill}
             onChangeText={setBill}
           />
-          <TextInput
-            style={[styles.input, styles.flex]}
+          <Input
+            style={styles.flex}
             placeholder="Cash Given (৳)"
-            placeholderTextColor={colors.muted}
             keyboardType="numeric"
             value={cashGiven}
             onChangeText={setCashGiven}
           />
         </View>
         {change !== null && (
-          <View style={[styles.changeBox, change >= 0 ? styles.changeOk : styles.changeDue]}>
-            <Text style={styles.changeText}>
-              {change >= 0
+          <Badge
+            label={
+              change >= 0
                 ? `Return Change: ${formatTaka(change)}`
-                : `Still Due: ${formatTaka(Math.abs(change))}`}
-            </Text>
-          </View>
+                : `Still Due: ${formatTaka(Math.abs(change))}`
+            }
+            tone={change >= 0 ? 'success' : 'danger'}
+          />
         )}
-      </View>
+      </Card>
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { padding: 14, gap: 12 },
+  container: { padding: 14, gap: 12, paddingBottom: 24 },
   flex: { flex: 1 },
-  display: { backgroundColor: colors.ink, padding: 18, borderRadius: 14, alignItems: 'flex-end', gap: 6 },
-  exprText: { color: '#FFFFFF', fontSize: 28, fontWeight: '800' },
-  resultText: { color: colors.brandYellow, fontSize: 18, fontWeight: '800' },
+  display: {
+    backgroundColor: colors.ink,
+    padding: 20,
+    borderRadius: radius.lg,
+    alignItems: 'flex-end',
+    gap: 6,
+    ...shadows.md,
+  },
+  exprText: { color: '#FFFFFF', fontSize: 30, fontWeight: '800' },
+  resultText: { color: colors.brandYellow, fontSize: 20, fontWeight: '900' },
   pad: { gap: 8 },
   keyRow: { flexDirection: 'row', gap: 8 },
   key: {
     flex: 1,
-    paddingVertical: 15,
-    borderRadius: 10,
+    paddingVertical: 16,
+    borderRadius: radius.md,
     backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.border,
     alignItems: 'center',
+    ...shadows.sm,
   },
   keyOp: { backgroundColor: colors.brandYellowSoft, borderColor: colors.brandYellowDark },
+  keyClear: { backgroundColor: colors.dangerSoft, borderColor: '#FECACA' },
   keyEq: { backgroundColor: colors.brandYellow, borderColor: colors.brandYellowDark },
-  keyText: { fontSize: 18, fontWeight: '800', color: colors.ink },
-  keyTextOp: { color: colors.ink },
-  keyTextEq: { fontWeight: '900' },
-  card: { backgroundColor: colors.surface, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: colors.border, gap: 8 },
+  keyPressed: { opacity: 0.78, transform: [{ scale: 0.97 }] },
+  keyText: { fontSize: 19, fontWeight: '800', color: colors.ink },
+  keyTextOp: { color: colors.ink, fontWeight: '900' },
+  keyTextClear: { color: colors.danger, fontWeight: '900' },
+  keyTextEq: { color: colors.ink, fontWeight: '900', fontSize: 22 },
   cardTitle: { fontSize: 14, fontWeight: '800', color: colors.ink },
-  input: {
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    backgroundColor: colors.bg,
-    color: colors.ink,
-  },
-  changeBox: { padding: 10, borderRadius: 8, alignItems: 'center' },
-  changeOk: { backgroundColor: colors.successSoft },
-  changeDue: { backgroundColor: colors.dangerSoft },
-  changeText: { fontWeight: '900', fontSize: 14, color: colors.ink },
 });

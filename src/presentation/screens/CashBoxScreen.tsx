@@ -1,13 +1,27 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import type { CashAdjustmentInput } from '../../application/useCases';
-import { buildCashBook, formatDate, formatTaka } from '../../domain/calculations';
-import type { DashboardSummary, KhataSnapshot, PaymentMethod } from '../../domain/types';
+import React, { memo, useEffect, useMemo, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import type { CashAdjustmentInput, TransferWalletInput } from '../../application/useCases';
+import { buildCashBook, formatDate, formatTaka, roundMoney } from '../../domain/calculations';
+import type { CashEntry, DashboardSummary, KhataSnapshot, PaymentMethod } from '../../domain/types';
 import { MethodChips } from '../components/MethodChips';
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  HeroCard,
+  Input,
+  LoadMoreButton,
+  SectionHeader,
+  SegmentedControl,
+} from '../components/ui';
 import { parseNumberInput } from '../contactActions';
-import { colors } from '../theme';
+import { copy, type Lang } from '../i18n';
+import { colors, methodColors, radius } from '../theme';
 
 type WalletFilter = 'all' | PaymentMethod;
+const PAGE_SIZE = 25;
+
 const FILTERS: { key: WalletFilter; label: string }[] = [
   { key: 'all', label: 'All' },
   { key: 'cash', label: 'Cash' },
@@ -17,29 +31,65 @@ const FILTERS: { key: WalletFilter; label: string }[] = [
 ];
 
 interface Props {
+  lang: Lang;
   snapshot: KhataSnapshot;
   summary: DashboardSummary;
   busy?: boolean;
   onSetOpeningCash: (amount: number) => Promise<boolean>;
   onAddAdjustment: (input: CashAdjustmentInput) => Promise<boolean>;
+  onTransferWallet: (input: TransferWalletInput) => Promise<boolean>;
   onError: (msg: string) => void;
 }
 
+const LedgerRow = memo(function LedgerRow({ entry }: { entry: CashEntry }) {
+  const mc = methodColors[entry.paymentMethod];
+  return (
+    <View style={styles.entryRow}>
+      <View style={[styles.walletDot, { backgroundColor: mc.fg }]} />
+      <View style={styles.flex}>
+        <Text style={styles.entryTitle} numberOfLines={1}>
+          {entry.label}
+        </Text>
+        <Text style={styles.entryDate}>
+          {formatDate(entry.createdAt)} • {mc.label}
+        </Text>
+      </View>
+      <Text
+        style={[
+          styles.entryAmt,
+          { color: entry.direction === 'in' ? colors.success : colors.danger },
+        ]}
+      >
+        {entry.direction === 'in' ? '+' : '-'}
+        {formatTaka(entry.amount)}
+      </Text>
+    </View>
+  );
+});
+
 export function CashBoxScreen({
+  lang,
   snapshot,
   summary,
   busy = false,
   onSetOpeningCash,
   onAddAdjustment,
+  onTransferWallet,
   onError,
 }: Props) {
+  const t = copy[lang];
   const [openingInput, setOpeningInput] = useState(String(snapshot.openingCash));
   const [direction, setDirection] = useState<'in' | 'out'>('in');
   const [adjMethod, setAdjMethod] = useState<PaymentMethod>('cash');
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
+  const [fromMethod, setFromMethod] = useState<PaymentMethod>('cash');
+  const [toMethod, setToMethod] = useState<PaymentMethod>('bkash');
+  const [transferAmt, setTransferAmt] = useState('');
+  const [transferNote, setTransferNote] = useState('');
   const [countedCash, setCountedCash] = useState('');
   const [walletFilter, setWalletFilter] = useState<WalletFilter>('all');
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
 
   useEffect(() => {
     setOpeningInput(String(snapshot.openingCash));
@@ -54,7 +104,7 @@ export function CashBoxScreen({
       if (e.direction === 'in') inSum += e.amount;
       else outSum += e.amount;
     }
-    return { allEntries: list, cashIn: inSum, cashOut: outSum };
+    return { allEntries: list, cashIn: roundMoney(inSum), cashOut: roundMoney(outSum) };
   }, [snapshot]);
 
   const filteredEntries = useMemo(
@@ -65,11 +115,11 @@ export function CashBoxScreen({
     [allEntries, walletFilter]
   );
 
-  const entries = filteredEntries.slice(0, 25);
+  const shownEntries = filteredEntries.slice(0, visibleCount);
   const parsedCounted = countedCash.trim() === '' ? null : parseNumberInput(countedCash);
   const diff =
     parsedCounted !== null && Number.isFinite(parsedCounted)
-      ? parsedCounted - summary.drawerCash
+      ? roundMoney(parsedCounted - summary.drawerCash)
       : null;
 
   const handleSaveOpening = async () => {
@@ -99,169 +149,208 @@ export function CashBoxScreen({
     }
   };
 
+  const handleTransfer = async () => {
+    if (fromMethod === toMethod) {
+      onError('Select two different wallets to transfer.');
+      return;
+    }
+    const val = parseNumberInput(transferAmt);
+    if (!Number.isFinite(val) || val <= 0) {
+      onError('Enter a valid positive transfer amount.');
+      return;
+    }
+    const ok = await onTransferWallet({
+      fromMethod,
+      toMethod,
+      amount: val,
+      note: transferNote,
+    });
+    if (ok) {
+      setTransferAmt('');
+      setTransferNote('');
+    }
+  };
+
+  const swapWallets = () => {
+    setFromMethod(toMethod);
+    setToMethod(fromMethod);
+  };
+
   const w = summary.walletBalances;
 
   return (
     <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-      <View style={styles.hero}>
-        <Text style={styles.heroLabel}>Physical Cash Drawer (Cash Only)</Text>
-        <Text style={styles.heroValue}>{formatTaka(summary.drawerCash)}</Text>
-        <Text style={styles.heroSub}>
-          Opening {formatTaka(snapshot.openingCash)} • Cash In {formatTaka(cashIn)} • Cash Out{' '}
-          {formatTaka(cashOut)}
-        </Text>
-      </View>
+      <HeroCard
+        label={t.cashDrawer}
+        value={formatTaka(summary.drawerCash)}
+        sub={`Opening ${formatTaka(snapshot.openingCash)} • In ${formatTaka(cashIn)} • Out ${formatTaka(cashOut)}`}
+        right={
+          <View style={styles.totalPill}>
+            <Text style={styles.totalPillLabel}>{t.allWallets}</Text>
+            <Text style={styles.totalPillVal}>{formatTaka(summary.totalLiquidBalance)}</Text>
+          </View>
+        }
+      />
 
       <View style={styles.walletGrid}>
-        <WalletTile label="bKash" value={formatTaka(w.bkash)} accent={colors.danger} />
-        <WalletTile label="Nagad" value={formatTaka(w.nagad)} accent={colors.warning} />
-        <WalletTile label="Card / Bank" value={formatTaka(w.card)} accent={colors.blue} />
-        <WalletTile label="All Wallets" value={formatTaka(summary.totalLiquidBalance)} accent={colors.success} />
+        <WalletTile label="bKash" value={formatTaka(w.bkash)} color={methodColors.bkash.fg} bg={methodColors.bkash.bg} />
+        <WalletTile label="Nagad" value={formatTaka(w.nagad)} color={methodColors.nagad.fg} bg={methodColors.nagad.bg} />
+        <WalletTile label="Card / Bank" value={formatTaka(w.card)} color={methodColors.card.fg} bg={methodColors.card.bg} />
+        <WalletTile label="Cash Drawer" value={formatTaka(w.cash)} color={methodColors.cash.fg} bg={methodColors.cash.bg} />
       </View>
 
-      <View style={styles.card}>
+      <Card>
+        <View style={styles.cardHeader}>
+          <Text style={styles.cardTitle}>{t.transferWallet}</Text>
+          <Button label="⇄ Swap" tone="soft" compact onPress={swapWallets} />
+        </View>
+        <Text style={styles.subLabel}>From Wallet</Text>
+        <MethodChips value={fromMethod} onChange={setFromMethod} />
+        <Text style={styles.subLabel}>To Wallet</Text>
+        <MethodChips value={toMethod} onChange={setToMethod} />
+        <View style={styles.row}>
+          <Input
+            style={styles.flex}
+            placeholder="Amount (৳)"
+            keyboardType="numeric"
+            value={transferAmt}
+            onChangeText={setTransferAmt}
+          />
+          <Input
+            style={styles.flex}
+            placeholder="Note (opt)"
+            value={transferNote}
+            onChangeText={setTransferNote}
+          />
+        </View>
+        <Button
+          label={
+            busy
+              ? t.loading
+              : `Transfer ${methodColors[fromMethod].label} → ${methodColors[toMethod].label}`
+          }
+          tone="dark"
+          disabled={busy || fromMethod === toMethod}
+          onPress={() => void handleTransfer()}
+        />
+      </Card>
+
+      <Card>
         <Text style={styles.cardTitle}>Opening Cash Float</Text>
         <View style={styles.row}>
-          <TextInput
-            style={[styles.input, styles.flex]}
+          <Input
+            style={styles.flex}
             placeholder="Opening Cash (৳)"
-            placeholderTextColor={colors.muted}
             keyboardType="numeric"
             value={openingInput}
             onChangeText={setOpeningInput}
           />
-          <Pressable
-            style={[styles.darkBtn, busy && styles.disabled]}
+          <Button
+            label={t.save}
+            tone="dark"
+            compact
             disabled={busy}
             onPress={() => void handleSaveOpening()}
-          >
-            <Text style={styles.darkBtnText}>Save</Text>
-          </Pressable>
+            style={styles.inlineBtn}
+          />
         </View>
-      </View>
+      </Card>
 
-      <View style={styles.card}>
+      <Card>
         <Text style={styles.cardTitle}>Add Cash / Wallet Entry</Text>
-        <View style={styles.segment}>
-          <Pressable
-            style={[styles.segBtn, direction === 'in' && styles.segIn]}
-            onPress={() => setDirection('in')}
-          >
-            <Text style={[styles.segText, direction === 'in' && styles.segTextActive]}>+ Money In</Text>
-          </Pressable>
-          <Pressable
-            style={[styles.segBtn, direction === 'out' && styles.segOut]}
-            onPress={() => setDirection('out')}
-          >
-            <Text style={[styles.segText, direction === 'out' && styles.segTextActive]}>− Money Out</Text>
-          </Pressable>
-        </View>
+        <SegmentedControl
+          value={direction}
+          onChange={setDirection}
+          options={[
+            { key: 'in', label: '+ Money In' },
+            { key: 'out', label: '− Money Out' },
+          ]}
+        />
         <MethodChips value={adjMethod} onChange={setAdjMethod} />
         <View style={styles.row}>
-          <TextInput
-            style={[styles.input, styles.flex]}
+          <Input
+            style={styles.flex}
             placeholder="Amount (৳)"
-            placeholderTextColor={colors.muted}
             keyboardType="numeric"
             value={amount}
             onChangeText={setAmount}
           />
-          <TextInput
-            style={[styles.input, styles.flex]}
+          <Input
+            style={styles.flex}
             placeholder="Note (e.g. Owner Draw)"
-            placeholderTextColor={colors.muted}
             value={note}
             onChangeText={setNote}
           />
         </View>
-        <Pressable
-          style={[styles.btn, busy && styles.disabled]}
+        <Button
+          label={busy ? t.loading : 'Record Entry'}
           disabled={busy}
           onPress={() => void handleAdjustment()}
-        >
-          <Text style={styles.btnText}>{busy ? 'Saving…' : 'Record Entry'}</Text>
-        </Pressable>
-      </View>
+        />
+      </Card>
 
-      <View style={styles.card}>
+      <Card>
         <Text style={styles.cardTitle}>Reconcile Physical Cash Drawer</Text>
-        <TextInput
-          style={styles.input}
+        <Input
           placeholder="Counted cash notes in drawer (৳)"
-          placeholderTextColor={colors.muted}
           keyboardType="numeric"
           value={countedCash}
           onChangeText={setCountedCash}
         />
         {diff !== null && (
-          <View
-            style={[
-              styles.diffBadge,
-              diff === 0 ? styles.diffOk : diff > 0 ? styles.diffPlus : styles.diffShort,
-            ]}
-          >
-            <Text
-              style={[
-                styles.diffText,
-                diff === 0 ? styles.diffTextOk : diff > 0 ? styles.diffTextPlus : styles.diffTextShort,
-              ]}
-            >
-              {diff === 0
+          <Badge
+            label={
+              diff === 0
                 ? 'Exact Cash Match ✓'
                 : diff > 0
                   ? `Cash Surplus +${formatTaka(diff)}`
-                  : `Cash Shortage ${formatTaka(diff)}`}
-            </Text>
-          </View>
+                  : `Cash Shortage ${formatTaka(diff)}`
+            }
+            tone={diff === 0 ? 'success' : diff > 0 ? 'info' : 'danger'}
+          />
         )}
-      </View>
+      </Card>
 
-      <Text style={styles.sectionTitle}>
-        Wallet Ledger ({filteredEntries.length > 25 ? `Latest 25 of ${filteredEntries.length}` : filteredEntries.length})
-      </Text>
-      <View style={styles.filterRow}>
-        {FILTERS.map((f) => (
-          <Pressable
-            key={f.key}
-            style={[styles.filterChip, walletFilter === f.key && styles.filterChipActive]}
-            onPress={() => setWalletFilter(f.key)}
-          >
-            <Text style={[styles.filterText, walletFilter === f.key && styles.filterTextActive]}>
-              {f.label}
-            </Text>
-          </Pressable>
-        ))}
-      </View>
-      {entries.length === 0 && (
-        <View style={styles.entryRow}>
-          <Text style={styles.entryDate}>No entries for this wallet yet.</Text>
-        </View>
+      <SectionHeader title="Wallet Ledger" count={filteredEntries.length} />
+      <SegmentedControl
+        value={walletFilter}
+        onChange={(next) => {
+          setWalletFilter(next);
+          setVisibleCount(PAGE_SIZE);
+        }}
+        options={FILTERS}
+      />
+
+      {filteredEntries.length === 0 ? (
+        <EmptyState icon="💰" title="No entries for this wallet yet" />
+      ) : (
+        shownEntries.map((e) => <LedgerRow key={e.id} entry={e} />)
       )}
-      {entries.map((e) => (
-        <View key={e.id} style={styles.entryRow}>
-          <View style={styles.flex}>
-            <Text style={styles.entryTitle} numberOfLines={1}>
-              {e.label}
-            </Text>
-            <Text style={styles.entryDate}>
-              {formatDate(e.createdAt)} • {e.paymentMethod.toUpperCase()}
-            </Text>
-          </View>
-          <Text style={[styles.entryAmt, { color: e.direction === 'in' ? colors.success : colors.danger }]}>
-            {e.direction === 'in' ? '+' : '-'}
-            {formatTaka(e.amount)}
-          </Text>
-        </View>
-      ))}
+
+      <LoadMoreButton
+        shown={shownEntries.length}
+        total={filteredEntries.length}
+        onPress={() => setVisibleCount((c) => c + PAGE_SIZE)}
+      />
     </ScrollView>
   );
 }
 
-function WalletTile({ label, value, accent }: { label: string; value: string; accent: string }) {
+function WalletTile({
+  label,
+  value,
+  color,
+  bg,
+}: {
+  label: string;
+  value: string;
+  color: string;
+  bg: string;
+}) {
   return (
-    <View style={styles.walletTile}>
-      <Text style={styles.walletLabel}>{label}</Text>
-      <Text style={[styles.walletVal, { color: accent }]} numberOfLines={1}>
+    <View style={[styles.walletTile, { backgroundColor: bg }]}>
+      <Text style={[styles.walletLabel, { color }]}>{label}</Text>
+      <Text style={[styles.walletVal, { color }]} numberOfLines={1} adjustsFontSizeToFit>
         {value}
       </Text>
     </View>
@@ -269,64 +358,44 @@ function WalletTile({ label, value, accent }: { label: string; value: string; ac
 }
 
 const styles = StyleSheet.create({
-  container: { padding: 14, gap: 10 },
+  container: { padding: 14, gap: 10, paddingBottom: 24 },
   flex: { flex: 1 },
-  row: { flexDirection: 'row', gap: 8 },
-  hero: { backgroundColor: colors.ink, padding: 16, borderRadius: 14, gap: 4 },
-  heroLabel: { color: '#D1D5DB', fontSize: 12, fontWeight: '700' },
-  heroValue: { color: colors.brandYellow, fontSize: 26, fontWeight: '900' },
-  heroSub: { color: '#9CA3AF', fontSize: 11 },
+  row: { flexDirection: 'row', gap: 8, alignItems: 'center' },
+  cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  totalPill: {
+    backgroundColor: 'rgba(255,255,255,0.1)',
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: radius.sm,
+    alignItems: 'flex-end',
+  },
+  totalPillLabel: { color: '#CBD5E1', fontSize: 10, fontWeight: '700' },
+  totalPillVal: { color: '#FFFFFF', fontSize: 13, fontWeight: '900', marginTop: 1 },
   walletGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   walletTile: {
     flexBasis: '48%',
     flexGrow: 1,
-    backgroundColor: colors.surface,
-    padding: 11,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: colors.border,
+    padding: 12,
+    borderRadius: radius.md,
     gap: 2,
   },
-  walletLabel: { fontSize: 11, fontWeight: '700', color: colors.muted },
-  walletVal: { fontSize: 16, fontWeight: '900' },
-  card: { backgroundColor: colors.surface, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: colors.border, gap: 8 },
+  walletLabel: { fontSize: 11, fontWeight: '800', letterSpacing: 0.2 },
+  walletVal: { fontSize: 17, fontWeight: '900' },
   cardTitle: { fontSize: 14, fontWeight: '800', color: colors.ink },
-  input: {
+  subLabel: { fontSize: 11, fontWeight: '700', color: colors.muted },
+  inlineBtn: { minWidth: 78, paddingVertical: 10 },
+  entryRow: {
+    backgroundColor: colors.surface,
+    padding: 12,
+    borderRadius: radius.md,
     borderWidth: 1,
     borderColor: colors.border,
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    backgroundColor: colors.bg,
-    color: colors.ink,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
   },
-  darkBtn: { backgroundColor: colors.ink, paddingHorizontal: 16, justifyContent: 'center', borderRadius: 8 },
-  darkBtnText: { color: colors.brandYellow, fontWeight: '800', fontSize: 13 },
-  segment: { flexDirection: 'row', gap: 8 },
-  segBtn: { flex: 1, paddingVertical: 8, borderRadius: 8, borderWidth: 1, borderColor: colors.border, alignItems: 'center' },
-  segIn: { backgroundColor: colors.successSoft, borderColor: colors.success },
-  segOut: { backgroundColor: colors.dangerSoft, borderColor: colors.danger },
-  segText: { fontSize: 12, fontWeight: '700', color: colors.muted },
-  segTextActive: { color: colors.ink, fontWeight: '900' },
-  btn: { backgroundColor: colors.brandYellow, paddingVertical: 11, borderRadius: 8, alignItems: 'center' },
-  btnText: { color: colors.ink, fontWeight: '900' },
-  diffBadge: { padding: 10, borderRadius: 8, alignItems: 'center' },
-  diffOk: { backgroundColor: colors.successSoft },
-  diffPlus: { backgroundColor: colors.blueSoft },
-  diffShort: { backgroundColor: colors.dangerSoft },
-  diffText: { fontWeight: '900', fontSize: 13 },
-  diffTextOk: { color: colors.success },
-  diffTextPlus: { color: colors.blue },
-  diffTextShort: { color: colors.danger },
-  sectionTitle: { fontSize: 15, fontWeight: '800', color: colors.ink },
-  filterRow: { flexDirection: 'row', gap: 6 },
-  filterChip: { flex: 1, paddingVertical: 7, borderRadius: 8, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, alignItems: 'center' },
-  filterChipActive: { backgroundColor: colors.ink, borderColor: colors.ink },
-  filterText: { fontSize: 11, fontWeight: '700', color: colors.muted },
-  filterTextActive: { color: colors.brandYellow, fontWeight: '900' },
-  entryRow: { backgroundColor: colors.surface, padding: 12, borderRadius: 10, borderWidth: 1, borderColor: colors.border, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  walletDot: { width: 8, height: 8, borderRadius: 4 },
   entryTitle: { fontSize: 13, fontWeight: '700', color: colors.ink },
-  entryDate: { fontSize: 11, color: colors.muted },
+  entryDate: { fontSize: 11, color: colors.muted, marginTop: 1 },
   entryAmt: { fontSize: 14, fontWeight: '900' },
-  disabled: { opacity: 0.45 },
 });

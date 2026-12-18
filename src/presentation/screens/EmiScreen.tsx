@@ -1,14 +1,26 @@
 import React, { useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { CreateEmiInput, UpdateEmiInput } from '../../application/useCases';
 import { formatTaka, getEmiRemaining, getNextEmiDueDate } from '../../domain/calculations';
 import type { Contact, EmiPlan, PaymentMethod } from '../../domain/types';
 import { ContactPicker } from '../components/ContactPicker';
 import { MethodChips } from '../components/MethodChips';
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  HeroCard,
+  Input,
+  SectionHeader,
+  SheetModal,
+} from '../components/ui';
 import { openCall, openSms, openWhatsApp, parseNumberInput } from '../contactActions';
-import { colors } from '../theme';
+import { copy, type Lang } from '../i18n';
+import { colors, radius } from '../theme';
 
 interface Props {
+  lang: Lang;
   plans: EmiPlan[];
   contacts: Contact[];
   totalRemaining: number;
@@ -22,6 +34,7 @@ interface Props {
 }
 
 export function EmiScreen({
+  lang,
   plans,
   contacts,
   totalRemaining,
@@ -33,6 +46,8 @@ export function EmiScreen({
   onCollectInstallment,
   onError,
 }: Props) {
+  const t = copy[lang];
+  const [showCreate, setShowCreate] = useState(plans.length === 0);
   const [customerName, setCustomerName] = useState('');
   const [phone, setPhone] = useState('');
   const [itemName, setItemName] = useState('');
@@ -42,7 +57,7 @@ export function EmiScreen({
   const [months, setMonths] = useState('6');
   const [collectMethod, setCollectMethod] = useState<PaymentMethod>('cash');
 
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingPlan, setEditingPlan] = useState<EmiPlan | null>(null);
   const [editCustomer, setEditCustomer] = useState('');
   const [editPhone, setEditPhone] = useState('');
   const [editItem, setEditItem] = useState('');
@@ -79,25 +94,26 @@ export function EmiScreen({
       setTotalAmount('');
       setDownPayment('');
       setMonths('6');
+      setShowCreate(false);
     }
   };
 
-  const startEdit = (plan: EmiPlan) => {
-    setEditingId(plan.id);
+  const openEdit = (plan: EmiPlan) => {
+    setEditingPlan(plan);
     setEditCustomer(plan.customerName);
     setEditPhone(plan.phone);
     setEditItem(plan.itemName);
   };
 
   const handleSaveEdit = async () => {
-    if (!editingId) return;
+    if (!editingPlan) return;
     const ok = await onUpdatePlan({
-      id: editingId,
+      id: editingPlan.id,
       customerName: editCustomer,
       phone: editPhone,
       itemName: editItem,
     });
-    if (ok) setEditingId(null);
+    if (ok) setEditingPlan(null);
   };
 
   const confirmDelete = (plan: EmiPlan) => {
@@ -105,13 +121,13 @@ export function EmiScreen({
       'Delete EMI Plan?',
       `Permanently remove ${plan.customerName} — ${plan.itemName} and its EMI cash entries?`,
       [
-        { text: 'Cancel', style: 'cancel' },
+        { text: t.cancel, style: 'cancel' },
         {
-          text: 'Delete',
+          text: t.delete,
           style: 'destructive',
           onPress: () => {
             void onDeletePlan(plan.id);
-            setEditingId(null);
+            setEditingPlan(null);
           },
         },
       ]
@@ -123,249 +139,260 @@ export function EmiScreen({
       `Collect ${formatTaka(dueNow)}?`,
       `Record installment #${plan.paidCount + 1} (${collectMethod.toUpperCase()}) for ${plan.customerName} (${plan.itemName}).`,
       [
-        { text: 'Cancel', style: 'cancel' },
+        { text: t.cancel, style: 'cancel' },
         { text: 'Collect', onPress: () => void onCollectInstallment(plan.id, collectMethod) },
       ]
     );
   };
 
+  const activeCount = plans.filter((p) => getEmiRemaining(p) > 0).length;
+
   return (
     <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-      <View style={styles.banner}>
-        <Text style={styles.bannerLabel}>Active EMI Receivable</Text>
-        <Text style={styles.bannerValue}>{formatTaka(totalRemaining)}</Text>
-      </View>
+      <HeroCard
+        label="Active EMI Receivable"
+        value={formatTaka(totalRemaining)}
+        sub={`${activeCount} active • ${plans.length} total plan(s)`}
+      />
 
-      <View style={styles.card}>
-        <Text style={styles.cardTitle}>Create New EMI / Installment Plan</Text>
-        <ContactPicker
-          contacts={contacts}
-          type="customer"
-          value={customerName}
-          placeholder="Customer Name"
-          onChangeText={setCustomerName}
-          onSelect={(c) => {
-            setCustomerName(c.name);
-            setPhone(c.phone);
-          }}
-        />
-        <View style={styles.row}>
-          <TextInput
-            style={[styles.input, styles.flex]}
-            placeholder="Phone"
-            placeholderTextColor={colors.muted}
-            keyboardType="phone-pad"
-            value={phone}
-            onChangeText={setPhone}
+      <SectionHeader
+        title={t.emiTitle}
+        count={plans.length}
+        action={
+          <Button
+            label={showCreate ? t.close : '+ New EMI'}
+            tone={showCreate ? 'soft' : 'primary'}
+            compact
+            onPress={() => setShowCreate((prev) => !prev)}
           />
-          <TextInput
-            style={[styles.input, styles.flex]}
-            placeholder="Item Name (e.g. TV)"
-            placeholderTextColor={colors.muted}
-            value={itemName}
-            onChangeText={setItemName}
-          />
-        </View>
-        <View style={styles.row}>
-          <TextInput
-            style={[styles.input, styles.flex]}
-            placeholder="Total ৳"
-            placeholderTextColor={colors.muted}
-            keyboardType="numeric"
-            value={totalAmount}
-            onChangeText={setTotalAmount}
-          />
-          <TextInput
-            style={[styles.input, styles.flex]}
-            placeholder="Down ৳"
-            placeholderTextColor={colors.muted}
-            keyboardType="numeric"
-            value={downPayment}
-            onChangeText={setDownPayment}
-          />
-          <TextInput
-            style={[styles.input, styles.flex]}
-            placeholder="Months"
-            placeholderTextColor={colors.muted}
-            keyboardType="numeric"
-            value={months}
-            onChangeText={setMonths}
-          />
-        </View>
-        <Text style={styles.subLabel}>Down Payment Wallet</Text>
-        <MethodChips value={downMethod} onChange={setDownMethod} />
-        <Pressable
-          style={[styles.btn, busy && styles.disabled]}
-          disabled={busy}
-          onPress={() => void handleCreate()}
-        >
-          <Text style={styles.btnText}>{busy ? 'Saving…' : '+ Create EMI Plan'}</Text>
-        </Pressable>
-      </View>
+        }
+      />
 
-      <Text style={styles.sectionTitle}>EMI Plans ({plans.length})</Text>
+      {showCreate && (
+        <Card>
+          <Text style={styles.cardTitle}>Create New EMI / Installment Plan</Text>
+          <ContactPicker
+            contacts={contacts}
+            type="customer"
+            value={customerName}
+            placeholder="Customer Name"
+            onChangeText={setCustomerName}
+            onSelect={(c) => {
+              setCustomerName(c.name);
+              setPhone(c.phone);
+            }}
+          />
+          <View style={styles.row}>
+            <Input
+              style={styles.flex}
+              placeholder="Phone"
+              keyboardType="phone-pad"
+              value={phone}
+              onChangeText={setPhone}
+            />
+            <Input
+              style={styles.flex}
+              placeholder="Item Name (e.g. TV)"
+              value={itemName}
+              onChangeText={setItemName}
+            />
+          </View>
+          <View style={styles.row}>
+            <Input
+              style={styles.flex}
+              placeholder="Total ৳"
+              keyboardType="numeric"
+              value={totalAmount}
+              onChangeText={setTotalAmount}
+            />
+            <Input
+              style={styles.flex}
+              placeholder="Down ৳"
+              keyboardType="numeric"
+              value={downPayment}
+              onChangeText={setDownPayment}
+            />
+            <Input
+              style={styles.flex}
+              placeholder="Months"
+              keyboardType="numeric"
+              value={months}
+              onChangeText={setMonths}
+            />
+          </View>
+          <Text style={styles.subLabel}>Down Payment Wallet</Text>
+          <MethodChips value={downMethod} onChange={setDownMethod} />
+          <Button
+            label={busy ? t.loading : '+ Create EMI Plan'}
+            disabled={busy}
+            onPress={() => void handleCreate()}
+          />
+        </Card>
+      )}
+
       {plans.length > 0 && (
-        <View style={styles.card}>
+        <Card style={styles.walletCard}>
           <Text style={styles.subLabel}>Collect Installment Into Wallet</Text>
           <MethodChips value={collectMethod} onChange={setCollectMethod} />
-        </View>
+        </Card>
       )}
-      {plans.length === 0 && (
-        <View style={styles.planCard}>
-          <Text style={styles.planMeta}>No EMI plans yet.</Text>
-        </View>
-      )}
-      {plans.map((plan) => {
-        const remaining = getEmiRemaining(plan);
-        const nextDue = getNextEmiDueDate(plan);
-        const settled = remaining <= 0;
-        const editing = editingId === plan.id;
-        const nextInstallmentAmt = Math.min(plan.installmentAmount, remaining);
-        const reminderMsg = `Dear ${plan.customerName}, your EMI installment of ${formatTaka(nextInstallmentAmt)} for ${plan.itemName} at ${shopName} is due${nextDue ? ` on ${nextDue}` : ''}. Remaining: ${formatTaka(remaining)}.`;
-        return (
-          <View key={plan.id} style={styles.planCard}>
-            <View style={styles.planTop}>
-              <View style={styles.flex}>
-                <Text style={styles.planTitle}>
-                  {plan.customerName} — {plan.itemName}
-                </Text>
-                <Text style={styles.planMeta}>
-                  Paid {plan.paidCount}/{plan.installmentCount} • {formatTaka(plan.installmentAmount)}/mo
-                  {nextDue ? ` • Next: ${nextDue}` : ' • Completed ✓'}
-                </Text>
-              </View>
-              <Text style={[styles.planRemain, settled && styles.planSettled]}>
-                {settled ? 'PAID' : formatTaka(remaining)}
-              </Text>
-              <Pressable
-                style={styles.editBtn}
-                onPress={() => (editing ? setEditingId(null) : startEdit(plan))}
-              >
-                <Text style={styles.editText}>{editing ? 'Close' : 'Edit'}</Text>
-              </Pressable>
-            </View>
 
-            {editing && (
-              <View style={styles.editBox}>
-                <TextInput
-                  style={styles.input}
-                  placeholder="Customer Name"
-                  placeholderTextColor={colors.muted}
-                  value={editCustomer}
-                  onChangeText={setEditCustomer}
+      {plans.length === 0 ? (
+        <EmptyState
+          icon="📅"
+          title="No EMI plans yet"
+          subtitle="Create an installment plan to track monthly collections."
+        />
+      ) : (
+        plans.map((plan) => {
+          const remaining = getEmiRemaining(plan);
+          const nextDue = getNextEmiDueDate(plan);
+          const settled = remaining <= 0;
+          const nextInstallmentAmt = Math.min(plan.installmentAmount, remaining);
+          const pct = Math.min(
+            100,
+            Math.round((plan.paidCount / Math.max(1, plan.installmentCount)) * 100)
+          );
+          const reminderMsg = `Dear ${plan.customerName}, your EMI installment of ${formatTaka(nextInstallmentAmt)} for ${plan.itemName} at ${shopName} is due${nextDue ? ` on ${nextDue}` : ''}. Remaining: ${formatTaka(remaining)}.`;
+          return (
+            <Card key={plan.id}>
+              <View style={styles.planTop}>
+                <View style={styles.flex}>
+                  <Text style={styles.planTitle} numberOfLines={1}>
+                    {plan.customerName} — {plan.itemName}
+                  </Text>
+                  <Text style={styles.planMeta}>
+                    Paid {plan.paidCount}/{plan.installmentCount} •{' '}
+                    {formatTaka(plan.installmentAmount)}/mo
+                    {nextDue ? ` • Next: ${nextDue}` : ' • Completed ✓'}
+                  </Text>
+                </View>
+                <View style={styles.rightCol}>
+                  {settled ? (
+                    <Badge label="PAID" tone="success" />
+                  ) : (
+                    <Text style={styles.planRemain}>{formatTaka(remaining)}</Text>
+                  )}
+                  <Button label={t.edit} tone="soft" compact onPress={() => openEdit(plan)} />
+                </View>
+              </View>
+
+              <View style={styles.progressTrack}>
+                <View
+                  style={[
+                    styles.progressFill,
+                    { width: `${pct}%`, backgroundColor: settled ? colors.success : colors.brandYellowDark },
+                  ]}
                 />
-                <View style={styles.row}>
-                  <TextInput
-                    style={[styles.input, styles.flex]}
-                    placeholder="Phone"
-                    placeholderTextColor={colors.muted}
-                    keyboardType="phone-pad"
-                    value={editPhone}
-                    onChangeText={setEditPhone}
-                  />
-                  <TextInput
-                    style={[styles.input, styles.flex]}
-                    placeholder="Item Name"
-                    placeholderTextColor={colors.muted}
-                    value={editItem}
-                    onChangeText={setEditItem}
-                  />
-                </View>
-                <View style={styles.row}>
-                  <Pressable
-                    style={[styles.btn, styles.flex, busy && styles.disabled]}
-                    disabled={busy}
-                    onPress={() => void handleSaveEdit()}
-                  >
-                    <Text style={styles.btnText}>Save</Text>
-                  </Pressable>
-                  <Pressable
-                    style={[styles.delBtn, styles.flex]}
-                    onPress={() => confirmDelete(plan)}
-                  >
-                    <Text style={styles.delText}>Delete</Text>
-                  </Pressable>
-                </View>
               </View>
-            )}
 
-            <View style={styles.row}>
-              {!settled && (
-                <Pressable
-                  style={[styles.collectBtn, busy && styles.disabled]}
-                  disabled={busy}
-                  onPress={() => confirmCollect(plan, nextInstallmentAmt)}
-                >
-                  <Text style={styles.collectText}>Collect {formatTaka(nextInstallmentAmt)}</Text>
+              <View style={styles.row}>
+                {!settled && (
+                  <Button
+                    label={`Collect ${formatTaka(nextInstallmentAmt)}`}
+                    tone="dark"
+                    compact
+                    disabled={busy}
+                    onPress={() => confirmCollect(plan, nextInstallmentAmt)}
+                    style={styles.collectFlex}
+                  />
+                )}
+                <Pressable style={styles.callBtn} onPress={() => void openCall(plan.phone, onError)}>
+                  <Text style={styles.callText}>Call</Text>
                 </Pressable>
-              )}
-              <Pressable style={styles.callBtn} onPress={() => void openCall(plan.phone, onError)}>
-                <Text style={styles.callText}>Call</Text>
-              </Pressable>
-              {!settled && (
-                <>
-                  <Pressable
-                    style={styles.smsBtn}
-                    onPress={() => void openSms(plan.phone, reminderMsg, onError)}
-                  >
-                    <Text style={styles.smsText}>SMS</Text>
-                  </Pressable>
-                  <Pressable
-                    style={styles.waBtn}
-                    onPress={() => void openWhatsApp(plan.phone, reminderMsg, onError)}
-                  >
-                    <Text style={styles.waText}>WA</Text>
-                  </Pressable>
-                </>
-              )}
-            </View>
-          </View>
-        );
-      })}
+                {!settled && (
+                  <>
+                    <Pressable
+                      style={styles.smsBtn}
+                      onPress={() => void openSms(plan.phone, reminderMsg, onError)}
+                    >
+                      <Text style={styles.smsText}>SMS</Text>
+                    </Pressable>
+                    <Pressable
+                      style={styles.waBtn}
+                      onPress={() => void openWhatsApp(plan.phone, reminderMsg, onError)}
+                    >
+                      <Text style={styles.waText}>WA</Text>
+                    </Pressable>
+                  </>
+                )}
+              </View>
+            </Card>
+          );
+        })
+      )}
+
+      <SheetModal
+        visible={editingPlan !== null}
+        title="Edit EMI Plan"
+        onClose={() => setEditingPlan(null)}
+      >
+        <Input
+          placeholder="Customer Name"
+          value={editCustomer}
+          onChangeText={setEditCustomer}
+        />
+        <View style={styles.row}>
+          <Input
+            style={styles.flex}
+            placeholder="Phone"
+            keyboardType="phone-pad"
+            value={editPhone}
+            onChangeText={setEditPhone}
+          />
+          <Input
+            style={styles.flex}
+            placeholder="Item Name"
+            value={editItem}
+            onChangeText={setEditItem}
+          />
+        </View>
+        <View style={styles.row}>
+          <Button
+            label={busy ? t.loading : t.save}
+            disabled={busy}
+            onPress={() => void handleSaveEdit()}
+            style={styles.flex}
+          />
+          {editingPlan && (
+            <Button
+              label={t.delete}
+              tone="danger"
+              disabled={busy}
+              onPress={() => confirmDelete(editingPlan)}
+              style={styles.flex}
+            />
+          )}
+        </View>
+      </SheetModal>
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { padding: 14, gap: 10 },
+  container: { padding: 14, gap: 10, paddingBottom: 24 },
   flex: { flex: 1 },
-  row: { flexDirection: 'row', gap: 6 },
-  banner: { backgroundColor: colors.ink, padding: 14, borderRadius: 12, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  bannerLabel: { color: '#D1D5DB', fontSize: 13, fontWeight: '700' },
-  bannerValue: { color: colors.brandYellow, fontSize: 19, fontWeight: '900' },
-  card: { backgroundColor: colors.surface, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: colors.border, gap: 8 },
+  row: { flexDirection: 'row', gap: 6, alignItems: 'center' },
   cardTitle: { fontSize: 14, fontWeight: '800', color: colors.ink },
   subLabel: { fontSize: 11, fontWeight: '700', color: colors.muted },
-  input: {
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    backgroundColor: colors.bg,
-    color: colors.ink,
-  },
-  btn: { backgroundColor: colors.brandYellow, paddingVertical: 11, borderRadius: 8, alignItems: 'center' },
-  btnText: { color: colors.ink, fontWeight: '900' },
-  delBtn: { backgroundColor: colors.dangerSoft, paddingVertical: 11, borderRadius: 8, alignItems: 'center' },
-  delText: { color: colors.danger, fontWeight: '900' },
-  editBtn: { backgroundColor: colors.bg, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, borderWidth: 1, borderColor: colors.border },
-  editText: { color: colors.ink, fontSize: 11, fontWeight: '800' },
-  editBox: { gap: 8, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 8 },
-  sectionTitle: { fontSize: 15, fontWeight: '800', color: colors.ink },
-  planCard: { backgroundColor: colors.surface, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: colors.border, gap: 10 },
+  walletCard: { padding: 11, gap: 6 },
   planTop: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   planTitle: { fontSize: 14, fontWeight: '800', color: colors.ink },
-  planMeta: { fontSize: 12, color: colors.muted, marginTop: 2 },
-  planRemain: { fontSize: 16, fontWeight: '900', color: colors.danger },
-  planSettled: { color: colors.success },
-  collectBtn: { flex: 2, backgroundColor: colors.ink, paddingVertical: 9, borderRadius: 8, alignItems: 'center' },
-  collectText: { color: colors.brandYellow, fontWeight: '800', fontSize: 12 },
-  callBtn: { flex: 1, backgroundColor: colors.successSoft, paddingVertical: 9, borderRadius: 8, alignItems: 'center' },
+  planMeta: { fontSize: 11, color: colors.muted, marginTop: 2 },
+  rightCol: { alignItems: 'flex-end', gap: 4 },
+  planRemain: { fontSize: 15, fontWeight: '900', color: colors.danger },
+  progressTrack: {
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: colors.bg,
+    overflow: 'hidden',
+  },
+  progressFill: { height: '100%', borderRadius: 3 },
+  collectFlex: { flex: 2 },
+  callBtn: { flex: 1, backgroundColor: colors.successSoft, paddingVertical: 9, borderRadius: radius.sm, alignItems: 'center' },
   callText: { color: colors.success, fontWeight: '800', fontSize: 12 },
-  smsBtn: { flex: 1, backgroundColor: colors.blueSoft, paddingVertical: 9, borderRadius: 8, alignItems: 'center' },
+  smsBtn: { flex: 1, backgroundColor: colors.blueSoft, paddingVertical: 9, borderRadius: radius.sm, alignItems: 'center' },
   smsText: { color: colors.blue, fontWeight: '800', fontSize: 12 },
-  waBtn: { flex: 1, backgroundColor: '#DCFCE7', borderWidth: 1, borderColor: '#86EFAC', paddingVertical: 9, borderRadius: 8, alignItems: 'center' },
+  waBtn: { flex: 1, backgroundColor: '#DCFCE7', borderWidth: 1, borderColor: '#86EFAC', paddingVertical: 9, borderRadius: radius.sm, alignItems: 'center' },
   waText: { color: '#15803D', fontWeight: '900', fontSize: 12 },
-  disabled: { opacity: 0.45 },
 });

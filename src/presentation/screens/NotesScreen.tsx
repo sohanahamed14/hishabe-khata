@@ -1,10 +1,13 @@
 import React, { useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { AddNoteInput } from '../../application/useCases';
 import type { ShopNote } from '../../domain/types';
-import { colors } from '../theme';
+import { Badge, Button, Card, EmptyState, Input, SectionHeader } from '../components/ui';
+import { copy, type Lang } from '../i18n';
+import { colors, radius } from '../theme';
 
 interface Props {
+  lang: Lang;
   notes: ShopNote[];
   busy?: boolean;
   onAddNote: (input: AddNoteInput) => Promise<boolean>;
@@ -13,12 +16,14 @@ interface Props {
 }
 
 export function NotesScreen({
+  lang,
   notes,
   busy = false,
   onAddNote,
   onToggleNote,
   onDeleteNote,
 }: Props) {
+  const t = copy[lang];
   const [text, setText] = useState('');
   const [dueDate, setDueDate] = useState('');
   const [urgent, setUrgent] = useState(false);
@@ -34,8 +39,8 @@ export function NotesScreen({
 
   const confirmDelete = (note: ShopNote) => {
     Alert.alert('Delete Note?', note.text, [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Delete', style: 'destructive', onPress: () => void onDeleteNote(note.id) },
+      { text: t.cancel, style: 'cancel' },
+      { text: t.delete, style: 'destructive', onPress: () => void onDeleteNote(note.id) },
     ]);
   };
 
@@ -44,20 +49,14 @@ export function NotesScreen({
 
   return (
     <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-      <View style={styles.card}>
-        <Text style={styles.cardTitle}>Shop Notes & Reminders</Text>
-        <TextInput
-          style={styles.input}
-          placeholder="Write a task or reminder…"
-          placeholderTextColor={colors.muted}
-          value={text}
-          onChangeText={setText}
-        />
+      <SectionHeader title={t.notesTitle} count={pending.length} />
+
+      <Card>
+        <Input placeholder="Write a task or reminder…" value={text} onChangeText={setText} />
         <View style={styles.row}>
-          <TextInput
-            style={[styles.input, styles.flex]}
+          <Input
+            style={styles.flex}
             placeholder="Due Date YYYY-MM-DD (opt)"
-            placeholderTextColor={colors.muted}
             value={dueDate}
             onChangeText={setDueDate}
           />
@@ -66,41 +65,42 @@ export function NotesScreen({
             onPress={() => setUrgent((u) => !u)}
           >
             <Text style={[styles.priorityText, urgent && styles.priorityTextUrgent]}>
-              {urgent ? 'URGENT' : 'Normal'}
+              {urgent ? t.urgent.toUpperCase() : 'Normal'}
             </Text>
           </Pressable>
         </View>
-        <Pressable
-          style={[styles.btn, busy && styles.disabled]}
+        <Button
+          label={busy ? t.loading : '+ Add Note'}
           disabled={busy}
           onPress={() => void handleAdd()}
-        >
-          <Text style={styles.btnText}>{busy ? 'Saving…' : '+ Add Note'}</Text>
-        </Pressable>
-      </View>
-
-      <Text style={styles.sectionTitle}>Pending ({pending.length})</Text>
-      {pending.length === 0 && (
-        <View style={styles.emptyCard}>
-          <Text style={styles.emptyText}>No pending notes.</Text>
-        </View>
-      )}
-      {pending.map((note) => (
-        <NoteRow
-          key={note.id}
-          note={note}
-          onToggle={() => void onToggleNote(note.id)}
-          onDelete={() => confirmDelete(note)}
         />
-      ))}
+      </Card>
+
+      <SectionHeader title="Pending" count={pending.length} />
+      {pending.length === 0 ? (
+        <EmptyState icon="📝" title="No pending notes" subtitle="Add shop reminders or tasks above." />
+      ) : (
+        pending.map((note) => (
+          <NoteRow
+            key={note.id}
+            note={note}
+            deleteLabel={t.delete}
+            urgentLabel={t.urgent.toUpperCase()}
+            onToggle={() => void onToggleNote(note.id)}
+            onDelete={() => confirmDelete(note)}
+          />
+        ))
+      )}
 
       {completed.length > 0 && (
         <>
-          <Text style={styles.sectionTitle}>Completed ({completed.length})</Text>
+          <SectionHeader title="Completed" count={completed.length} />
           {completed.map((note) => (
             <NoteRow
               key={note.id}
               note={note}
+              deleteLabel={t.delete}
+              urgentLabel={t.urgent.toUpperCase()}
               onToggle={() => void onToggleNote(note.id)}
               onDelete={() => confirmDelete(note)}
             />
@@ -113,10 +113,14 @@ export function NotesScreen({
 
 function NoteRow({
   note,
+  deleteLabel,
+  urgentLabel,
   onToggle,
   onDelete,
 }: {
   note: ShopNote;
+  deleteLabel: string;
+  urgentLabel: string;
   onToggle: () => void;
   onDelete: () => void;
 }) {
@@ -128,60 +132,59 @@ function NoteRow({
         </View>
         <View style={styles.flex}>
           <Text style={[styles.noteText, note.done && styles.strike]}>{note.text}</Text>
-          <View style={styles.metaRow}>
-            {note.urgent && !note.done && (
-              <View style={styles.urgentBadge}>
-                <Text style={styles.urgentText}>URGENT</Text>
-              </View>
-            )}
-            {note.dueDate ? <Text style={styles.dueText}>Due: {note.dueDate}</Text> : null}
-          </View>
+          {(note.urgent && !note.done) || note.dueDate ? (
+            <View style={styles.metaRow}>
+              {note.urgent && !note.done && <Badge label={urgentLabel} tone="danger" />}
+              {note.dueDate ? <Text style={styles.dueText}>Due: {note.dueDate}</Text> : null}
+            </View>
+          ) : null}
         </View>
       </Pressable>
-      <Pressable style={styles.delBtn} onPress={onDelete}>
-        <Text style={styles.delText}>Delete</Text>
-      </Pressable>
+      <Button label={deleteLabel} tone="danger" compact onPress={onDelete} />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { padding: 14, gap: 10 },
+  container: { padding: 14, gap: 10, paddingBottom: 24 },
   flex: { flex: 1 },
   row: { flexDirection: 'row', gap: 8 },
-  card: { backgroundColor: colors.surface, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: colors.border, gap: 8 },
-  cardTitle: { fontSize: 14, fontWeight: '800', color: colors.ink },
-  input: {
+  priorityBtn: {
+    paddingHorizontal: 14,
+    borderRadius: radius.sm,
     borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    backgroundColor: colors.bg,
-    color: colors.ink,
+    borderColor: colors.borderStrong,
+    backgroundColor: colors.surfaceAlt,
+    justifyContent: 'center',
   },
-  priorityBtn: { paddingHorizontal: 14, borderRadius: 8, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.bg, justifyContent: 'center' },
   priorityUrgent: { backgroundColor: colors.dangerSoft, borderColor: colors.danger },
   priorityText: { fontSize: 12, fontWeight: '800', color: colors.muted },
   priorityTextUrgent: { color: colors.danger },
-  btn: { backgroundColor: colors.brandYellow, paddingVertical: 11, borderRadius: 8, alignItems: 'center' },
-  btnText: { color: colors.ink, fontWeight: '900' },
-  sectionTitle: { fontSize: 15, fontWeight: '800', color: colors.ink },
-  emptyCard: { backgroundColor: colors.surface, padding: 16, borderRadius: 10, borderWidth: 1, borderColor: colors.border, alignItems: 'center' },
-  emptyText: { color: colors.muted, fontSize: 12 },
-  noteCard: { backgroundColor: colors.surface, padding: 12, borderRadius: 10, borderWidth: 1, borderColor: colors.border, flexDirection: 'row', alignItems: 'center', gap: 8 },
-  noteDone: { opacity: 0.6 },
+  noteCard: {
+    backgroundColor: colors.surface,
+    padding: 12,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  noteDone: { opacity: 0.65 },
   noteBody: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 },
-  checkBox: { width: 24, height: 24, borderRadius: 6, borderWidth: 2, borderColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
+  checkBox: {
+    width: 24,
+    height: 24,
+    borderRadius: 6,
+    borderWidth: 2,
+    borderColor: colors.ink,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   checkBoxDone: { backgroundColor: colors.success, borderColor: colors.success },
   checkMark: { color: '#FFFFFF', fontWeight: '900', fontSize: 13 },
   noteText: { fontSize: 14, fontWeight: '700', color: colors.ink },
   strike: { textDecorationLine: 'line-through', color: colors.muted },
   metaRow: { flexDirection: 'row', gap: 6, marginTop: 4, alignItems: 'center' },
-  urgentBadge: { backgroundColor: colors.dangerSoft, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4 },
-  urgentText: { color: colors.danger, fontSize: 10, fontWeight: '900' },
   dueText: { fontSize: 11, color: colors.muted },
-  delBtn: { backgroundColor: colors.dangerSoft, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 },
-  delText: { color: colors.danger, fontSize: 11, fontWeight: '800' },
-  disabled: { opacity: 0.45 },
 });

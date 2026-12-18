@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
   buildCashBook,
   buildReportText,
@@ -12,139 +12,195 @@ import {
   topProducts,
 } from '../../domain/calculations';
 import type { KhataSnapshot, Period } from '../../domain/types';
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  HeroCard,
+  LoadMoreButton,
+  SegmentedControl,
+} from '../components/ui';
 import { shareText } from '../contactActions';
-import { colors } from '../theme';
+import { copy, type Lang } from '../i18n';
+import { colors, methodColors, radius } from '../theme';
+
+const CASH_PAGE_SIZE = 20;
 
 interface Props {
+  lang: Lang;
   snapshot: KhataSnapshot;
   onError: (msg: string) => void;
 }
 
-const PERIODS: { key: Period; label: string }[] = [
-  { key: 'today', label: 'Today' },
-  { key: 'week', label: '7 Days' },
-  { key: 'month', label: '30 Days' },
-  { key: 'all', label: 'All Time' },
-];
-
-export function ReportScreen({ snapshot, onError }: Props) {
+export function ReportScreen({ lang, snapshot, onError }: Props) {
+  const t = copy[lang];
   const [period, setPeriod] = useState<Period>('today');
+  const [cashLimit, setCashLimit] = useState(CASH_PAGE_SIZE);
+
+  const periods: { key: Period; label: string }[] = [
+    { key: 'today', label: t.today },
+    { key: 'week', label: t.days7 },
+    { key: 'month', label: t.days30 },
+    { key: 'all', label: t.allTime },
+  ];
 
   const { summary, top, cashBook } = useMemo(
     () => ({
       summary: computeDashboardSummary(snapshot, period),
       top: topProducts(snapshot, period),
-      cashBook: buildCashBook(snapshot)
-        .filter((entry) => inPeriod(entry.createdAt, period))
-        .slice(0, 15),
+      cashBook: buildCashBook(snapshot).filter((entry) => inPeriod(entry.createdAt, period)),
     }),
     [snapshot, period]
   );
+
+  const shownCashBook = cashBook.slice(0, cashLimit);
   const maxVal = Math.max(summary.totalSales, summary.totalPurchases, summary.totalExpenses, 1);
+  const marginPct =
+    summary.totalSales > 0 ? Math.round((summary.netProfit / summary.totalSales) * 100) : 0;
 
   return (
     <ScrollView contentContainerStyle={styles.container}>
-      <View style={styles.segment}>
-        {PERIODS.map((p) => (
-          <Pressable
-            key={p.key}
-            style={[styles.segBtn, period === p.key && styles.segBtnActive]}
-            onPress={() => setPeriod(p.key)}
-          >
-            <Text style={[styles.segText, period === p.key && styles.segTextActive]}>{p.label}</Text>
-          </Pressable>
-        ))}
-      </View>
+      <SegmentedControl
+        value={period}
+        onChange={(next) => {
+          setPeriod(next);
+          setCashLimit(CASH_PAGE_SIZE);
+        }}
+        options={periods}
+      />
 
-      <View style={styles.profitCard}>
-        <Text style={styles.profitLabel}>Net Profit (Gross Profit − Expenses)</Text>
-        <Text style={styles.profitValue}>{formatTaka(summary.netProfit)}</Text>
-        <Text style={styles.profitSub}>
-          Gross {formatTaka(summary.grossProfit)} • {summary.salesCount} sale(s)
-        </Text>
-      </View>
-
-      <Pressable
-        style={styles.shareBtn}
-        onPress={() => void shareText(buildReportText(snapshot, period), onError)}
+      <HeroCard
+        label="Net Profit (Gross − Expenses − Loss)"
+        value={formatTaka(summary.netProfit)}
+        sub={`Gross ${formatTaka(summary.grossProfit)} • ${summary.salesCount} sale(s)`}
+        right={
+          <Badge
+            label={`${marginPct}% margin`}
+            tone={summary.netProfit >= 0 ? 'success' : 'danger'}
+          />
+        }
       >
-        <Text style={styles.shareText}>Share Business Statement</Text>
-      </Pressable>
+        {(summary.totalReturns > 0 || summary.stockLoss > 0) && (
+          <View style={styles.heroExtras}>
+            {summary.totalReturns > 0 && (
+              <Text style={styles.heroExtraText}>Returns: -{formatTaka(summary.totalReturns)}</Text>
+            )}
+            {summary.stockLoss > 0 && (
+              <Text style={styles.heroExtraText}>Stock Loss: -{formatTaka(summary.stockLoss)}</Text>
+            )}
+          </View>
+        )}
+      </HeroCard>
+
+      <Button
+        label="Share Business Statement"
+        onPress={() => void shareText(buildReportText(snapshot, period), onError)}
+      />
 
       <View style={styles.csvRow}>
-        <Pressable
-          style={styles.csvBtn}
+        <Button
+          label="Export Sales CSV"
+          tone="soft"
+          compact
           onPress={() => void shareText(buildSalesCsv(snapshot), onError, 'sales.csv')}
-        >
-          <Text style={styles.csvText}>Export Sales CSV</Text>
-        </Pressable>
-        <Pressable
-          style={styles.csvBtn}
+          style={styles.flex}
+        />
+        <Button
+          label="Export Stock CSV"
+          tone="soft"
+          compact
           onPress={() => void shareText(buildStockCsv(snapshot), onError, 'stock.csv')}
-        >
-          <Text style={styles.csvText}>Export Stock CSV</Text>
-        </Pressable>
+          style={styles.flex}
+        />
       </View>
 
-      <View style={styles.card}>
+      <Card>
         <Text style={styles.cardTitle}>Cash Flow</Text>
         <View style={styles.cashRow}>
           <CashBox label="Cash In" value={formatTaka(summary.cashIn)} color={colors.success} />
           <CashBox label="Cash Out" value={formatTaka(summary.cashOut)} color={colors.danger} />
           <CashBox label="Drawer Now" value={formatTaka(summary.drawerCash)} color={colors.ink} />
         </View>
-      </View>
+      </Card>
 
-      <View style={styles.card}>
+      <Card>
         <Text style={styles.cardTitle}>Sales vs Purchases vs Expenses</Text>
         <BarRow label="Sales" amount={summary.totalSales} ratio={summary.totalSales / maxVal} color={colors.success} />
         <BarRow label="Purchases" amount={summary.totalPurchases} ratio={summary.totalPurchases / maxVal} color={colors.blue} />
         <BarRow label="Expenses" amount={summary.totalExpenses} ratio={summary.totalExpenses / maxVal} color={colors.danger} />
-      </View>
+        {summary.totalReturns > 0 && (
+          <BarRow label="Returns" amount={summary.totalReturns} ratio={summary.totalReturns / maxVal} color={colors.warning} />
+        )}
+        {summary.stockLoss > 0 && (
+          <BarRow label="Stock Loss" amount={summary.stockLoss} ratio={summary.stockLoss / maxVal} color={colors.purple} />
+        )}
+      </Card>
 
-      <View style={styles.card}>
+      <Card>
         <Text style={styles.cardTitle}>Top Selling Products</Text>
-        {top.length === 0 && <Text style={styles.empty}>No sales in this period.</Text>}
-        {top.map((row, index) => (
-          <StatLine
-            key={row.productName}
-            label={`${index + 1}. ${row.productName} (×${row.quantity})`}
-            value={formatTaka(row.revenue)}
-          />
-        ))}
-      </View>
+        {top.length === 0 ? (
+          <Text style={styles.empty}>No sales in this period.</Text>
+        ) : (
+          top.map((row, index) => (
+            <StatLine
+              key={row.productName}
+              label={`${index + 1}. ${row.productName} (×${row.quantity})`}
+              value={formatTaka(row.revenue)}
+            />
+          ))
+        )}
+      </Card>
 
-      <View style={styles.card}>
+      <Card>
         <Text style={styles.cardTitle}>Balance & Wallets (right now)</Text>
         <StatLine label="Cash Drawer (physical)" value={formatTaka(summary.walletBalances.cash)} />
         <StatLine label="bKash wallet" value={formatTaka(summary.walletBalances.bkash)} />
         <StatLine label="Nagad wallet" value={formatTaka(summary.walletBalances.nagad)} />
         <StatLine label="Card / Bank" value={formatTaka(summary.walletBalances.card)} />
-        <StatLine label="Total liquid balance" value={formatTaka(summary.totalLiquidBalance)} />
+        <StatLine label="Total liquid balance" value={formatTaka(summary.totalLiquidBalance)} bold />
         <StatLine label="Inventory value (cost)" value={formatTaka(summary.stockValue)} />
         <StatLine label="Customers owe you" value={formatTaka(summary.customerDue)} />
         <StatLine label="You owe suppliers" value={formatTaka(summary.supplierDue)} />
         <StatLine label="Active EMI remaining" value={formatTaka(summary.activeEmiRemaining)} />
-      </View>
+      </Card>
 
-      <View style={styles.card}>
-        <Text style={styles.cardTitle}>Cash Book</Text>
-        {cashBook.length === 0 && <Text style={styles.empty}>No cash movement in this period.</Text>}
-        {cashBook.map((entry) => (
-          <View key={entry.id} style={styles.statLine}>
-            <View style={styles.flex}>
-              <Text style={styles.statLabel} numberOfLines={1}>{entry.label}</Text>
-              <Text style={styles.statDate}>
-                {formatDate(entry.createdAt)} • {entry.paymentMethod.toUpperCase()}
-              </Text>
-            </View>
-            <Text style={[styles.statVal, { color: entry.direction === 'in' ? colors.success : colors.danger }]}>
-              {entry.direction === 'in' ? '+' : '-'}
-              {formatTaka(entry.amount)}
-            </Text>
-          </View>
-        ))}
-      </View>
+      <Card>
+        <Text style={styles.cardTitle}>Cash Book ({cashBook.length})</Text>
+        {cashBook.length === 0 ? (
+          <EmptyState icon="📊" title="No cash movement in this period" />
+        ) : (
+          shownCashBook.map((entry) => {
+            const mc = methodColors[entry.paymentMethod];
+            return (
+              <View key={entry.id} style={styles.statLine}>
+                <View style={styles.flex}>
+                  <Text style={styles.statLabel} numberOfLines={1}>
+                    {entry.label}
+                  </Text>
+                  <Text style={styles.statDate}>
+                    {formatDate(entry.createdAt)} • {mc.label}
+                  </Text>
+                </View>
+                <Text
+                  style={[
+                    styles.statVal,
+                    { color: entry.direction === 'in' ? colors.success : colors.danger },
+                  ]}
+                >
+                  {entry.direction === 'in' ? '+' : '-'}
+                  {formatTaka(entry.amount)}
+                </Text>
+              </View>
+            );
+          })
+        )}
+        <LoadMoreButton
+          shown={shownCashBook.length}
+          total={cashBook.length}
+          onPress={() => setCashLimit((c) => c + CASH_PAGE_SIZE)}
+        />
+      </Card>
     </ScrollView>
   );
 }
@@ -153,12 +209,25 @@ function CashBox({ label, value, color }: { label: string; value: string; color:
   return (
     <View style={styles.cashBox}>
       <Text style={styles.cashLabel}>{label}</Text>
-      <Text style={[styles.cashValue, { color }]}>{value}</Text>
+      <Text style={[styles.cashValue, { color }]} numberOfLines={1} adjustsFontSizeToFit>
+        {value}
+      </Text>
     </View>
   );
 }
 
-function BarRow({ label, amount, ratio, color }: { label: string; amount: number; ratio: number; color: string }) {
+function BarRow({
+  label,
+  amount,
+  ratio,
+  color,
+}: {
+  label: string;
+  amount: number;
+  ratio: number;
+  color: string;
+}) {
+  const pct = amount <= 0 ? 0 : Math.min(100, Math.max(3, Math.round(ratio * 100)));
   return (
     <View style={styles.barBlock}>
       <View style={styles.barHeader}>
@@ -170,7 +239,7 @@ function BarRow({ label, amount, ratio, color }: { label: string; amount: number
           style={[
             styles.barFill,
             {
-              width: amount <= 0 ? '0%' : `${Math.max(3, Math.round(ratio * 100))}%`,
+              width: `${pct}%`,
               backgroundColor: color,
             },
           ]}
@@ -180,47 +249,38 @@ function BarRow({ label, amount, ratio, color }: { label: string; amount: number
   );
 }
 
-function StatLine({ label, value }: { label: string; value: string }) {
+function StatLine({ label, value, bold }: { label: string; value: string; bold?: boolean }) {
   return (
     <View style={styles.statLine}>
-      <Text style={[styles.statLabel, styles.flex]} numberOfLines={1}>{label}</Text>
-      <Text style={styles.statVal}>{value}</Text>
+      <Text style={[styles.statLabel, styles.flex, bold && styles.boldText]} numberOfLines={1}>
+        {label}
+      </Text>
+      <Text style={[styles.statVal, bold && styles.boldText]}>{value}</Text>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { padding: 14, gap: 12 },
+  container: { padding: 14, gap: 10, paddingBottom: 24 },
   flex: { flex: 1 },
-  segment: { flexDirection: 'row', backgroundColor: colors.surface, borderRadius: 10, padding: 4, borderWidth: 1, borderColor: colors.border },
-  segBtn: { flex: 1, paddingVertical: 9, borderRadius: 8, alignItems: 'center' },
-  segBtnActive: { backgroundColor: colors.brandYellow },
-  segText: { fontSize: 12, fontWeight: '700', color: colors.muted },
-  segTextActive: { color: colors.ink, fontWeight: '800' },
-  profitCard: { backgroundColor: colors.ink, padding: 16, borderRadius: 14, gap: 4 },
-  profitLabel: { color: '#D1D5DB', fontSize: 12, fontWeight: '600' },
-  profitValue: { color: colors.brandYellow, fontSize: 26, fontWeight: '900' },
-  profitSub: { color: '#9CA3AF', fontSize: 12, marginTop: 4 },
-  shareBtn: { backgroundColor: colors.brandYellow, paddingVertical: 12, borderRadius: 10, alignItems: 'center' },
-  shareText: { color: colors.ink, fontWeight: '900', fontSize: 14 },
+  heroExtras: { flexDirection: 'row', gap: 12, paddingTop: 4, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.12)' },
+  heroExtraText: { color: '#FCA5A5', fontSize: 12, fontWeight: '700' },
   csvRow: { flexDirection: 'row', gap: 8 },
-  csvBtn: { flex: 1, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, paddingVertical: 10, borderRadius: 10, alignItems: 'center' },
-  csvText: { color: colors.ink, fontWeight: '800', fontSize: 12 },
-  card: { backgroundColor: colors.surface, padding: 14, borderRadius: 12, borderWidth: 1, borderColor: colors.border, gap: 10 },
   cardTitle: { fontSize: 14, fontWeight: '800', color: colors.ink },
   cashRow: { flexDirection: 'row', gap: 8 },
-  cashBox: { flex: 1, backgroundColor: colors.bg, padding: 10, borderRadius: 10, alignItems: 'center' },
+  cashBox: { flex: 1, backgroundColor: colors.surfaceAlt, padding: 10, borderRadius: radius.sm, alignItems: 'center', borderWidth: 1, borderColor: colors.border },
   cashLabel: { fontSize: 11, color: colors.muted, fontWeight: '700' },
-  cashValue: { fontSize: 15, fontWeight: '900', marginTop: 2 },
+  cashValue: { fontSize: 14, fontWeight: '900', marginTop: 2 },
   barBlock: { gap: 5 },
   barHeader: { flexDirection: 'row', justifyContent: 'space-between' },
   barLabel: { fontSize: 13, fontWeight: '600', color: colors.ink },
   barValue: { fontSize: 13, fontWeight: '800' },
-  barTrack: { height: 10, borderRadius: 6, backgroundColor: colors.bg, overflow: 'hidden' },
-  barFill: { height: '100%', borderRadius: 6 },
+  barTrack: { height: 10, borderRadius: 5, backgroundColor: colors.bg, overflow: 'hidden' },
+  barFill: { height: '100%', borderRadius: 5 },
   empty: { fontSize: 12, color: colors.muted },
-  statLine: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 4, borderBottomWidth: 1, borderBottomColor: colors.bg, gap: 8 },
+  statLine: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 5, borderBottomWidth: 1, borderBottomColor: colors.bg, gap: 8 },
   statLabel: { fontSize: 13, color: colors.ink, fontWeight: '600' },
   statDate: { fontSize: 11, color: colors.muted },
   statVal: { fontSize: 13, color: colors.ink, fontWeight: '800' },
+  boldText: { fontWeight: '900', color: colors.ink },
 });

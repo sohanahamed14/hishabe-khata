@@ -50,6 +50,7 @@ export class AsyncStorageKhataRepository implements KhataRepository {
           },
           products: Array.isArray(p.products) ? p.products : defaults.products,
           sales: Array.isArray(p.sales) ? p.sales : defaults.sales,
+          saleReturns: Array.isArray(p.saleReturns) ? p.saleReturns : defaults.saleReturns ?? [],
           purchases: Array.isArray(p.purchases) ? p.purchases : defaults.purchases,
           dues: Array.isArray(p.dues) ? p.dues : defaults.dues,
           manualDues: Array.isArray(p.manualDues) ? p.manualDues : defaults.manualDues ?? [],
@@ -65,6 +66,10 @@ export class AsyncStorageKhataRepository implements KhataRepository {
           cashAdjustments: Array.isArray(p.cashAdjustments)
             ? p.cashAdjustments
             : defaults.cashAdjustments,
+          walletTransfers: Array.isArray(p.walletTransfers)
+            ? p.walletTransfers
+            : defaults.walletTransfers ?? [],
+          stockLogs: Array.isArray(p.stockLogs) ? p.stockLogs : defaults.stockLogs ?? [],
           emiPlans: Array.isArray(p.emiPlans) ? p.emiPlans : defaults.emiPlans,
           staff: Array.isArray(p.staff) ? p.staff : defaults.staff,
           trash: Array.isArray(p.trash) ? p.trash : [],

@@ -5,6 +5,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   BackHandler,
+  KeyboardAvoidingView,
   Platform,
   Pressable,
   SafeAreaView,
@@ -43,7 +44,7 @@ import { StockScreen } from './src/presentation/screens/StockScreen';
 import { TrashScreen } from './src/presentation/screens/TrashScreen';
 import { useAuth } from './src/presentation/state/useAuth';
 import { useKhata } from './src/presentation/state/useKhata';
-import { colors } from './src/presentation/theme';
+import { colors, radius, shadows } from './src/presentation/theme';
 
 const LANG_STORAGE_KEY = 'hishabe_khata_lang_v1';
 const OWNER_ONLY_SCREENS: ReadonlySet<ScreenKey> = new Set([
@@ -87,7 +88,6 @@ export default function App() {
   const { snapshot, todaySummary } = khata;
   const isSalesOnly = activeRole === 'sales';
 
-  // Restore saved language preference.
   useEffect(() => {
     AsyncStorage.getItem(LANG_STORAGE_KEY)
       .then((saved) => {
@@ -96,7 +96,6 @@ export default function App() {
       .catch(() => {});
   }, []);
 
-  // Persist activeRole per account so force-restarting the app cannot bypass Sales Staff Mode.
   useEffect(() => {
     if (!isSignedInOrGuest) return;
     let cancelled = false;
@@ -125,7 +124,14 @@ export default function App() {
     [isSalesOnly, khata.clearError, khata.clearNotice]
   );
 
-  // Android hardware back button navigates back to Home (or Settings from Trash) instead of exiting.
+  const handleToggleLang = useCallback(() => {
+    setLang((prev) => {
+      const next: Lang = prev === 'en' ? 'bn' : 'en';
+      void AsyncStorage.setItem(LANG_STORAGE_KEY, next).catch(() => {});
+      return next;
+    });
+  }, []);
+
   useEffect(() => {
     if (!isSignedInOrGuest) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -146,7 +152,11 @@ export default function App() {
     return (
       <SafeAreaView style={styles.loadingScreen}>
         <StatusBar style="dark" />
-        <ActivityIndicator size="large" color={colors.ink} />
+        <View style={styles.loadingBadge}>
+          <Text style={styles.loadingBrand}>৳</Text>
+        </View>
+        <Text style={styles.loadingTitle}>{t.appName}</Text>
+        <ActivityIndicator size="small" color={colors.ink} />
       </SafeAreaView>
     );
   }
@@ -156,6 +166,8 @@ export default function App() {
       <>
         <StatusBar style="dark" />
         <AuthScreen
+          lang={lang}
+          onToggleLang={handleToggleLang}
           mode={auth.mode}
           busy={auth.busy}
           error={auth.error}
@@ -175,23 +187,15 @@ export default function App() {
     );
   }
 
-  const bottomTabs: { key: ScreenKey; label: string; highlight?: boolean }[] = [
-    { key: 'home', label: t.home },
-    { key: 'due', label: t.dueBook },
-    { key: 'sell', label: t.sell, highlight: true },
-    { key: 'stock', label: t.stock },
+  const bottomTabs: { key: ScreenKey; glyph: string; label: string; highlight?: boolean }[] = [
+    { key: 'home', glyph: '⌂', label: t.home },
+    { key: 'due', glyph: '৳', label: t.dueBook },
+    { key: 'sell', glyph: '+', label: t.sell, highlight: true },
+    { key: 'stock', glyph: '◫', label: t.stock },
     isSalesOnly
-      ? { key: 'calculator', label: t.calculator }
-      : { key: 'report', label: t.report },
+      ? { key: 'calculator', glyph: '÷', label: t.calculator }
+      : { key: 'report', glyph: '◔', label: t.report },
   ];
-
-  const handleToggleLang = () => {
-    setLang((prev) => {
-      const next: Lang = prev === 'en' ? 'bn' : 'en';
-      void AsyncStorage.setItem(LANG_STORAGE_KEY, next).catch(() => {});
-      return next;
-    });
-  };
 
   const handleSignOut = async () => {
     const ok = await auth.signOut();
@@ -213,256 +217,322 @@ export default function App() {
   const configuredOwnerPin =
     snapshot?.shop.ownerPin ?? snapshot?.staff.find((m) => m.role === 'owner')?.pin;
 
+  const screenTitleMap: Record<ScreenKey, string> = {
+    home: t.appName,
+    sell: t.sell,
+    buy: t.buy,
+    due: t.dueBook,
+    stock: t.stock,
+    cashBox: t.cashBox,
+    emi: t.emi,
+    expense: t.expense,
+    staff: t.staff,
+    contact: t.contact,
+    history: t.history,
+    report: t.report,
+    calculator: t.calculator,
+    notes: t.notes,
+    trash: t.trash,
+    settings: t.settings,
+  };
+
   return (
     <SafeAreaView style={styles.safe}>
       <StatusBar style="dark" />
 
       <View style={styles.header}>
-        <View style={styles.headerLeft}>
-          {screen !== 'home' && (
-            <Pressable
-              style={styles.backBtn}
-              onPress={() => navigateTo(screen === 'trash' ? 'settings' : 'home')}
-            >
-              <Text style={styles.backText}>←</Text>
-            </Pressable>
-          )}
-          <View style={styles.headerTextWrap}>
-            <Text style={styles.headerTitle} numberOfLines={1}>
-              {t.appName}
-            </Text>
-            <Text style={styles.headerSub} numberOfLines={1}>
-              {snapshot
-                ? `${snapshot.shop.shopName} • ${auth.user?.email ?? snapshot.shop.ownerName}`
-                : 'Loading…'}
-            </Text>
+        <View style={styles.headerInner}>
+          <View style={styles.headerLeft}>
+            {screen !== 'home' ? (
+              <Pressable
+                style={styles.backBtn}
+                onPress={() => navigateTo(screen === 'trash' ? 'settings' : 'home')}
+              >
+                <Text style={styles.backText}>←</Text>
+              </Pressable>
+            ) : (
+              <View style={styles.brandMark}>
+                <Text style={styles.brandMarkText}>৳</Text>
+              </View>
+            )}
+            <View style={styles.headerTextWrap}>
+              <Text style={styles.headerTitle} numberOfLines={1}>
+                {screenTitleMap[screen]}
+              </Text>
+              <Text style={styles.headerSub} numberOfLines={1}>
+                {snapshot
+                  ? `${snapshot.shop.shopName} • ${auth.user?.email ?? snapshot.shop.ownerName}`
+                  : t.loading}
+              </Text>
+            </View>
           </View>
-        </View>
 
-        <View style={styles.headerRight}>
-          <Pressable style={styles.langPill} onPress={handleToggleLang}>
-            <Text style={styles.langText}>{lang === 'en' ? 'বাংলা' : 'EN'}</Text>
-          </Pressable>
-          {!isSalesOnly && (
-            <Pressable style={styles.settingsPill} onPress={() => navigateTo('settings')}>
-              <Text style={styles.settingsText}>{t.settings}</Text>
+          <View style={styles.headerRight}>
+            <Pressable style={styles.langPill} onPress={handleToggleLang}>
+              <Text style={styles.langText}>{lang === 'en' ? 'বাংলা' : 'EN'}</Text>
             </Pressable>
-          )}
+            {!isSalesOnly && (
+              <Pressable
+                style={[styles.settingsPill, screen === 'settings' && styles.settingsPillActive]}
+                onPress={() => navigateTo('settings')}
+              >
+                <Text style={styles.settingsText}>{t.settings}</Text>
+              </Pressable>
+            )}
+          </View>
         </View>
       </View>
 
       {khata.error && (
         <Pressable style={styles.errorBanner} onPress={khata.clearError}>
-          <Text style={styles.errorText}>{khata.error} (tap to dismiss)</Text>
+          <Text style={styles.errorText}>! {khata.error}</Text>
+          <Text style={styles.bannerDismiss}>✕</Text>
         </Pressable>
       )}
       {khata.notice && (
         <Pressable style={styles.noticeBanner} onPress={khata.clearNotice}>
           <Text style={styles.noticeText}>✓ {khata.notice}</Text>
+          <Text style={styles.bannerDismissOk}>✕</Text>
         </Pressable>
       )}
 
-      <View style={styles.body}>
-        {!snapshot && screen !== 'calculator' && (
-          <View style={styles.bodyLoading}>
-            <ActivityIndicator size="large" color={colors.ink} />
-          </View>
-        )}
-        {snapshot && todaySummary && screen === 'home' && (
-          <HomeScreen
-            lang={lang}
-            activeRole={activeRole}
-            dailySalesTarget={snapshot.shop.dailySalesTarget ?? 0}
-            summary={todaySummary}
-            sales={snapshot.sales}
-            onNavigate={navigateTo}
-          />
-        )}
-        {snapshot && screen === 'sell' && (
-          <PosScreen
-            shop={snapshot.shop}
-            products={snapshot.products}
-            contacts={snapshot.contacts}
-            lastSale={khata.lastSale}
-            busy={khata.busy}
-            onRecordSale={khata.recordSale}
-            onRecordQuickSale={khata.recordQuickSale}
-            onDismissReceipt={khata.dismissReceipt}
-            onError={khata.showError}
-          />
-        )}
-        {snapshot && screen === 'buy' && !isSalesOnly && (
-          <BuyScreen
-            products={snapshot.products}
-            purchases={snapshot.purchases}
-            contacts={snapshot.contacts}
-            busy={khata.busy}
-            onRecordPurchase={khata.recordPurchase}
-            onError={khata.showError}
-          />
-        )}
-        {snapshot && screen === 'due' && (
-          <DueLedgerScreen
-            dues={snapshot.dues}
-            contacts={snapshot.contacts}
-            shopName={snapshot.shop.shopName}
-            busy={khata.busy}
-            onCollectDue={khata.collectDue}
-            onAddManualDue={khata.addManualDue}
-            onError={khata.showError}
-          />
-        )}
-        {snapshot && todaySummary && screen === 'stock' && (
-          <StockScreen
-            shopName={snapshot.shop.shopName}
-            products={snapshot.products}
-            stockValue={todaySummary.stockValue}
-            activeRole={activeRole}
-            busy={khata.busy}
-            onRestock={khata.restockProduct}
-            onRestockAllLow={khata.restockAllLow}
-            onAddProduct={khata.addProduct}
-            onUpdateProduct={khata.updateProduct}
-            onDeleteProduct={khata.deleteProduct}
-            onError={khata.showError}
-          />
-        )}
-        {snapshot && todaySummary && screen === 'cashBox' && (
-          <CashBoxScreen
-            snapshot={snapshot}
-            summary={todaySummary}
-            busy={khata.busy}
-            onSetOpeningCash={khata.setOpeningCash}
-            onAddAdjustment={khata.addCashAdjustment}
-            onError={khata.showError}
-          />
-        )}
-        {snapshot && todaySummary && screen === 'emi' && (
-          <EmiScreen
-            plans={snapshot.emiPlans}
-            contacts={snapshot.contacts}
-            totalRemaining={todaySummary.activeEmiRemaining}
-            shopName={snapshot.shop.shopName}
-            busy={khata.busy}
-            onCreatePlan={khata.createEmiPlan}
-            onUpdatePlan={khata.updateEmiPlan}
-            onDeletePlan={khata.deleteEmiPlan}
-            onCollectInstallment={khata.payEmiInstallment}
-            onError={khata.showError}
-          />
-        )}
-        {snapshot && screen === 'expense' && (
-          <ExpenseScreen
-            expenses={snapshot.expenses}
-            busy={khata.busy}
-            onAddExpense={khata.addExpense}
-            onDeleteExpense={khata.deleteExpense}
-            onError={khata.showError}
-          />
-        )}
-        {snapshot && screen === 'staff' && (
-          <StaffScreen
-            staff={snapshot.staff}
-            activeRole={activeRole}
-            ownerPin={configuredOwnerPin}
-            busy={khata.busy}
-            onChangeRole={handleChangeRole}
-            onSetOwnerPin={khata.setOwnerPin}
-            onAddStaff={khata.addStaff}
-            onUpdateStaff={khata.updateStaff}
-            onDeleteStaff={khata.deleteStaff}
-            onToggleAttendance={khata.toggleStaffAttendance}
-            onPaySalary={khata.payStaffSalary}
-            onError={khata.showError}
-          />
-        )}
-        {snapshot && screen === 'contact' && (
-          <ContactScreen
-            snapshot={snapshot}
-            busy={khata.busy}
-            onAddContact={khata.addContact}
-            onUpdateContact={khata.updateContact}
-            onDeleteContact={khata.deleteContact}
-            onError={khata.showError}
-          />
-        )}
-        {snapshot && screen === 'notes' && (
-          <NotesScreen
-            notes={snapshot.notes}
-            busy={khata.busy}
-            onAddNote={khata.addNote}
-            onToggleNote={khata.toggleNote}
-            onDeleteNote={khata.deleteNote}
-          />
-        )}
-        {snapshot && screen === 'history' && (
-          <SalesHistoryScreen
-            shop={snapshot.shop}
-            sales={snapshot.sales}
-            canVoid={!isSalesOnly}
-            onVoid={khata.voidSale}
-            onError={khata.showError}
-          />
-        )}
-        {snapshot && screen === 'report' && !isSalesOnly && (
-          <ReportScreen snapshot={snapshot} onError={khata.showError} />
-        )}
-        {screen === 'calculator' && <CalculatorScreen />}
-        {snapshot && screen === 'trash' && !isSalesOnly && (
-          <TrashScreen
-            items={snapshot.trash}
-            onRestore={khata.restoreTrashItem}
-            onEmptyTrash={khata.emptyTrash}
-          />
-        )}
-        {snapshot && screen === 'settings' && !isSalesOnly && (
-          <SettingsScreen
-            key={storageKey}
-            shop={snapshot.shop}
-            trashCount={snapshot.trash.length}
-            authUser={auth.user}
-            authMode={auth.mode}
-            busy={khata.busy}
-            onSignOut={handleSignOut}
-            onOpenAuth={() => {
-              setGuestMode(false);
-              setScreen('home');
-            }}
-            onOpenTrash={() => navigateTo('trash')}
-            onUpdateShop={khata.updateShop}
-            onExportBackup={khata.exportBackup}
-            onImportBackup={khata.importBackup}
-            onError={khata.showError}
-          />
-        )}
-      </View>
+      <KeyboardAvoidingView
+        style={styles.body}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <View style={styles.responsivePane}>
+          {!snapshot && screen !== 'calculator' && (
+            <View style={styles.bodyLoading}>
+              <ActivityIndicator size="large" color={colors.ink} />
+            </View>
+          )}
+          {snapshot && todaySummary && screen === 'home' && (
+            <HomeScreen
+              lang={lang}
+              activeRole={activeRole}
+              dailySalesTarget={snapshot.shop.dailySalesTarget ?? 0}
+              summary={todaySummary}
+              sales={snapshot.sales}
+              onNavigate={navigateTo}
+            />
+          )}
+          {snapshot && screen === 'sell' && (
+            <PosScreen
+              lang={lang}
+              shop={snapshot.shop}
+              products={snapshot.products}
+              contacts={snapshot.contacts}
+              lastSale={khata.lastSale}
+              busy={khata.busy}
+              onRecordSale={khata.recordSale}
+              onRecordQuickSale={khata.recordQuickSale}
+              onDismissReceipt={khata.dismissReceipt}
+              onError={khata.showError}
+            />
+          )}
+          {snapshot && screen === 'buy' && !isSalesOnly && (
+            <BuyScreen
+              lang={lang}
+              products={snapshot.products}
+              purchases={snapshot.purchases}
+              contacts={snapshot.contacts}
+              busy={khata.busy}
+              onRecordPurchase={khata.recordPurchase}
+              onVoidPurchase={khata.voidPurchase}
+              onError={khata.showError}
+            />
+          )}
+          {snapshot && screen === 'due' && (
+            <DueLedgerScreen
+              lang={lang}
+              dues={snapshot.dues}
+              contacts={snapshot.contacts}
+              shopName={snapshot.shop.shopName}
+              busy={khata.busy}
+              onCollectDue={khata.collectDue}
+              onAddManualDue={khata.addManualDue}
+              onError={khata.showError}
+            />
+          )}
+          {snapshot && todaySummary && screen === 'stock' && (
+            <StockScreen
+              lang={lang}
+              shopName={snapshot.shop.shopName}
+              products={snapshot.products}
+              stockLogs={snapshot.stockLogs ?? []}
+              stockValue={todaySummary.stockValue}
+              stockLoss={todaySummary.stockLoss}
+              activeRole={activeRole}
+              busy={khata.busy}
+              onRestock={khata.restockProduct}
+              onAdjustStock={khata.adjustStock}
+              onRestockAllLow={khata.restockAllLow}
+              onAddProduct={khata.addProduct}
+              onUpdateProduct={khata.updateProduct}
+              onDeleteProduct={khata.deleteProduct}
+              onError={khata.showError}
+            />
+          )}
+          {snapshot && todaySummary && screen === 'cashBox' && (
+            <CashBoxScreen
+              lang={lang}
+              snapshot={snapshot}
+              summary={todaySummary}
+              busy={khata.busy}
+              onSetOpeningCash={khata.setOpeningCash}
+              onAddAdjustment={khata.addCashAdjustment}
+              onTransferWallet={khata.transferWallet}
+              onError={khata.showError}
+            />
+          )}
+          {snapshot && todaySummary && screen === 'emi' && (
+            <EmiScreen
+              lang={lang}
+              plans={snapshot.emiPlans}
+              contacts={snapshot.contacts}
+              totalRemaining={todaySummary.activeEmiRemaining}
+              shopName={snapshot.shop.shopName}
+              busy={khata.busy}
+              onCreatePlan={khata.createEmiPlan}
+              onUpdatePlan={khata.updateEmiPlan}
+              onDeletePlan={khata.deleteEmiPlan}
+              onCollectInstallment={khata.payEmiInstallment}
+              onError={khata.showError}
+            />
+          )}
+          {snapshot && screen === 'expense' && (
+            <ExpenseScreen
+              lang={lang}
+              expenses={snapshot.expenses}
+              busy={khata.busy}
+              onAddExpense={khata.addExpense}
+              onUpdateExpense={khata.updateExpense}
+              onDeleteExpense={khata.deleteExpense}
+              onError={khata.showError}
+            />
+          )}
+          {snapshot && screen === 'staff' && (
+            <StaffScreen
+              lang={lang}
+              staff={snapshot.staff}
+              expenses={snapshot.expenses}
+              activeRole={activeRole}
+              ownerPin={configuredOwnerPin}
+              busy={khata.busy}
+              onChangeRole={handleChangeRole}
+              onSetOwnerPin={khata.setOwnerPin}
+              onAddStaff={khata.addStaff}
+              onUpdateStaff={khata.updateStaff}
+              onDeleteStaff={khata.deleteStaff}
+              onToggleAttendance={khata.toggleStaffAttendance}
+              onPaySalary={khata.payStaffSalary}
+              onError={khata.showError}
+            />
+          )}
+          {snapshot && screen === 'contact' && (
+            <ContactScreen
+              lang={lang}
+              snapshot={snapshot}
+              busy={khata.busy}
+              onAddContact={khata.addContact}
+              onUpdateContact={khata.updateContact}
+              onDeleteContact={khata.deleteContact}
+              onError={khata.showError}
+            />
+          )}
+          {snapshot && screen === 'notes' && (
+            <NotesScreen
+              lang={lang}
+              notes={snapshot.notes}
+              busy={khata.busy}
+              onAddNote={khata.addNote}
+              onToggleNote={khata.toggleNote}
+              onDeleteNote={khata.deleteNote}
+            />
+          )}
+          {snapshot && screen === 'history' && (
+            <SalesHistoryScreen
+              lang={lang}
+              snapshot={snapshot}
+              canVoid={!isSalesOnly}
+              busy={khata.busy}
+              onVoid={khata.voidSale}
+              onReturnSale={khata.returnSale}
+              onError={khata.showError}
+            />
+          )}
+          {snapshot && screen === 'report' && !isSalesOnly && (
+            <ReportScreen lang={lang} snapshot={snapshot} onError={khata.showError} />
+          )}
+          {screen === 'calculator' && <CalculatorScreen />}
+          {snapshot && screen === 'trash' && !isSalesOnly && (
+            <TrashScreen
+              items={snapshot.trash}
+              onRestore={khata.restoreTrashItem}
+              onEmptyTrash={khata.emptyTrash}
+            />
+          )}
+          {snapshot && screen === 'settings' && !isSalesOnly && (
+            <SettingsScreen
+              key={storageKey}
+              lang={lang}
+              shop={snapshot.shop}
+              trashCount={snapshot.trash.length}
+              authUser={auth.user}
+              authMode={auth.mode}
+              busy={khata.busy}
+              onSignOut={handleSignOut}
+              onOpenAuth={() => {
+                setGuestMode(false);
+                setScreen('home');
+              }}
+              onOpenTrash={() => navigateTo('trash')}
+              onUpdateShop={khata.updateShop}
+              onExportBackup={khata.exportBackup}
+              onImportBackup={khata.importBackup}
+              onError={khata.showError}
+            />
+          )}
+        </View>
+      </KeyboardAvoidingView>
 
-      <View style={styles.tabBar}>
-        {bottomTabs.map((tab) => {
-          const active = screen === tab.key;
-          return (
-            <Pressable
-              key={tab.key}
-              style={[
-                styles.tabItem,
-                tab.highlight && styles.tabHighlight,
-                active && !tab.highlight && styles.tabItemActive,
-              ]}
-              onPress={() => navigateTo(tab.key)}
-            >
-              <Text
+      <View style={styles.tabBarOuter}>
+        <View style={styles.tabBar}>
+          {bottomTabs.map((tab) => {
+            const active = screen === tab.key;
+            return (
+              <Pressable
+                key={tab.key}
                 style={[
-                  styles.tabLabel,
-                  tab.highlight && styles.tabHighlightText,
-                  active && !tab.highlight && styles.tabLabelActive,
+                  styles.tabItem,
+                  tab.highlight && styles.tabHighlight,
+                  active && !tab.highlight && styles.tabItemActive,
                 ]}
-                numberOfLines={1}
+                onPress={() => navigateTo(tab.key)}
               >
-                {tab.label}
-              </Text>
-            </Pressable>
-          );
-        })}
+                <Text
+                  style={[
+                    styles.tabGlyph,
+                    tab.highlight && styles.tabHighlightGlyph,
+                    active && !tab.highlight && styles.tabGlyphActive,
+                  ]}
+                >
+                  {tab.glyph}
+                </Text>
+                <Text
+                  style={[
+                    styles.tabLabel,
+                    tab.highlight && styles.tabHighlightText,
+                    active && !tab.highlight && styles.tabLabelActive,
+                  ]}
+                  numberOfLines={1}
+                >
+                  {tab.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
       </View>
     </SafeAreaView>
   );
@@ -471,12 +541,34 @@ export default function App() {
 const androidTopInset = Platform.OS === 'android' ? (RNStatusBar.currentHeight ?? 0) : 0;
 
 const styles = StyleSheet.create({
-  loadingScreen: { flex: 1, backgroundColor: colors.bg, alignItems: 'center', justifyContent: 'center' },
+  loadingScreen: {
+    flex: 1,
+    backgroundColor: colors.brandYellow,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 12,
+  },
+  loadingBadge: {
+    width: 64,
+    height: 64,
+    borderRadius: 20,
+    backgroundColor: colors.ink,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...shadows.md,
+  },
+  loadingBrand: { color: colors.brandYellow, fontSize: 32, fontWeight: '900' },
+  loadingTitle: { color: colors.ink, fontSize: 22, fontWeight: '900' },
   safe: { flex: 1, backgroundColor: colors.brandYellow, paddingTop: androidTopInset },
   header: {
     backgroundColor: colors.brandYellow,
     paddingHorizontal: 14,
-    paddingVertical: 12,
+    paddingVertical: 11,
+    alignItems: 'center',
+  },
+  headerInner: {
+    width: '100%',
+    maxWidth: 760,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
@@ -484,35 +576,103 @@ const styles = StyleSheet.create({
   },
   headerLeft: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, minWidth: 0 },
   headerTextWrap: { flex: 1, minWidth: 0 },
-  backBtn: { width: 32, height: 32, borderRadius: 16, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
+  brandMark: {
+    width: 36,
+    height: 36,
+    borderRadius: 11,
+    backgroundColor: colors.ink,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...shadows.sm,
+  },
+  brandMarkText: { fontSize: 19, fontWeight: '900', color: colors.brandYellow },
+  backBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...shadows.sm,
+  },
   backText: { fontSize: 18, fontWeight: '900', color: colors.ink },
-  headerTitle: { color: colors.ink, fontSize: 19, fontWeight: '900' },
-  headerSub: { color: '#374151', fontSize: 11, fontWeight: '600' },
+  headerTitle: { color: colors.ink, fontSize: 18, fontWeight: '900' },
+  headerSub: { color: colors.inkMuted, fontSize: 11, fontWeight: '600' },
   headerRight: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  langPill: { backgroundColor: colors.ink, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 16 },
+  langPill: {
+    backgroundColor: colors.ink,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: radius.pill,
+  },
   langText: { color: colors.brandYellow, fontSize: 11, fontWeight: '800' },
-  settingsPill: { backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.blue, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 16 },
-  settingsText: { color: colors.blue, fontSize: 11, fontWeight: '800' },
-  errorBanner: { backgroundColor: colors.dangerSoft, paddingHorizontal: 14, paddingVertical: 9 },
-  errorText: { color: colors.danger, fontWeight: '700', fontSize: 12 },
-  noticeBanner: { backgroundColor: colors.successSoft, paddingHorizontal: 14, paddingVertical: 9 },
-  noticeText: { color: colors.success, fontWeight: '700', fontSize: 12 },
-  body: { flex: 1, backgroundColor: colors.bg },
-  bodyLoading: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  tabBar: {
+  settingsPill: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: radius.pill,
+  },
+  settingsPillActive: { borderColor: colors.ink, backgroundColor: colors.brandYellowSoft },
+  settingsText: { color: colors.ink, fontSize: 11, fontWeight: '800' },
+  errorBanner: {
+    backgroundColor: colors.dangerSoft,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
     flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#FECACA',
+  },
+  errorText: { flex: 1, color: colors.danger, fontWeight: '700', fontSize: 12 },
+  noticeBanner: {
+    backgroundColor: colors.successSoft,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#BBF7D0',
+  },
+  noticeText: { flex: 1, color: colors.success, fontWeight: '700', fontSize: 12 },
+  bannerDismiss: { color: colors.danger, fontWeight: '900', fontSize: 12 },
+  bannerDismissOk: { color: colors.success, fontWeight: '900', fontSize: 12 },
+  body: { flex: 1, backgroundColor: colors.bg, alignItems: 'center' },
+  responsivePane: { flex: 1, width: '100%', maxWidth: 760 },
+  bodyLoading: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  tabBarOuter: {
     backgroundColor: colors.surface,
     borderTopWidth: 1,
     borderTopColor: colors.border,
+    alignItems: 'center',
+    ...shadows.md,
+  },
+  tabBar: {
+    width: '100%',
+    maxWidth: 760,
+    flexDirection: 'row',
     paddingVertical: 6,
     paddingHorizontal: 6,
     gap: 4,
     alignItems: 'center',
   },
-  tabItem: { flex: 1, paddingVertical: 10, borderRadius: 8, alignItems: 'center' },
+  tabItem: { flex: 1, paddingVertical: 6, borderRadius: radius.md, alignItems: 'center', gap: 1 },
   tabItemActive: { backgroundColor: colors.brandYellowSoft },
-  tabHighlight: { backgroundColor: colors.brandYellow, borderRadius: 12 },
-  tabLabel: { fontSize: 11, fontWeight: '700', color: colors.muted },
+  tabHighlight: {
+    backgroundColor: colors.ink,
+    borderRadius: radius.md + 2,
+    paddingVertical: 7,
+    ...shadows.sm,
+  },
+  tabGlyph: { fontSize: 15, fontWeight: '800', color: colors.muted, lineHeight: 18 },
+  tabGlyphActive: { color: colors.ink },
+  tabHighlightGlyph: { color: colors.brandYellow, fontSize: 18, fontWeight: '900' },
+  tabLabel: { fontSize: 10, fontWeight: '700', color: colors.muted },
   tabLabelActive: { color: colors.ink, fontWeight: '900' },
-  tabHighlightText: { color: colors.ink, fontWeight: '900', fontSize: 12 },
+  tabHighlightText: { color: '#FFFFFF', fontWeight: '900', fontSize: 10 },
 });

@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import React, { useMemo, useState } from 'react';
+import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { AddContactInput, UpdateContactInput } from '../../application/useCases';
 import {
   buildPartyLedger,
@@ -8,10 +8,26 @@ import {
   formatTaka,
 } from '../../domain/calculations';
 import type { Contact, ContactType, KhataSnapshot } from '../../domain/types';
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  Input,
+  LoadMoreButton,
+  SearchBar,
+  SectionHeader,
+  SegmentedControl,
+  SheetModal,
+} from '../components/ui';
 import { openCall, openWhatsApp, shareText } from '../contactActions';
-import { colors } from '../theme';
+import { copy, type Lang } from '../i18n';
+import { colors, radius } from '../theme';
+
+const PAGE_SIZE = 25;
 
 interface Props {
+  lang: Lang;
   snapshot: KhataSnapshot;
   busy?: boolean;
   onAddContact: (input: AddContactInput) => Promise<boolean>;
@@ -21,6 +37,7 @@ interface Props {
 }
 
 export function ContactScreen({
+  lang,
   snapshot,
   busy = false,
   onAddContact,
@@ -28,24 +45,49 @@ export function ContactScreen({
   onDeleteContact,
   onError,
 }: Props) {
+  const t = copy[lang];
   const [filter, setFilter] = useState<ContactType>('customer');
+  const [query, setQuery] = useState('');
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const [showAdd, setShowAdd] = useState(false);
+
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [address, setAddress] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editing, setEditing] = useState<Contact | null>(null);
   const [editName, setEditName] = useState('');
   const [editPhone, setEditPhone] = useState('');
   const [editAddress, setEditAddress] = useState('');
 
-  const filtered = snapshot.contacts.filter((c) => c.type === filter);
+  const dueMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const d of snapshot.dues) {
+      const key = `${d.type}:${d.partyName.trim().toLowerCase()}`;
+      map.set(key, (map.get(key) ?? 0) + d.amount);
+    }
+    return map;
+  }, [snapshot.dues]);
+
+  const { ofType, filtered } = useMemo(() => {
+    const byType = snapshot.contacts.filter((c) => c.type === filter);
+    const q = query.trim().toLowerCase();
+    const list = q
+      ? byType.filter(
+          (c) =>
+            c.name.toLowerCase().includes(q) ||
+            c.phone.toLowerCase().includes(q) ||
+            (c.address ?? '').toLowerCase().includes(q)
+        )
+      : byType;
+    return { ofType: byType, filtered: list };
+  }, [snapshot.contacts, filter, query]);
+
+  const shown = filtered.slice(0, visibleCount);
+
   const dueOf = (contact: Contact) =>
-    snapshot.dues.find(
-      (d) =>
-        d.type === contact.type &&
-        d.partyName.trim().toLowerCase() === contact.name.trim().toLowerCase()
-    )?.amount ?? 0;
+    dueMap.get(`${contact.type}:${contact.name.trim().toLowerCase()}`) ?? 0;
 
   const handleAdd = async () => {
     const ok = await onAddContact({ name, phone, type: filter, address });
@@ -53,25 +95,26 @@ export function ContactScreen({
       setName('');
       setPhone('');
       setAddress('');
+      setShowAdd(false);
     }
   };
 
-  const startEdit = (contact: Contact) => {
-    setEditingId(contact.id);
+  const openEdit = (contact: Contact) => {
+    setEditing(contact);
     setEditName(contact.name);
     setEditPhone(contact.phone);
     setEditAddress(contact.address ?? '');
   };
 
   const handleSaveEdit = async () => {
-    if (!editingId) return;
+    if (!editing) return;
     const ok = await onUpdateContact({
-      id: editingId,
+      id: editing.id,
       name: editName,
       phone: editPhone,
       address: editAddress,
     });
-    if (ok) setEditingId(null);
+    if (ok) setEditing(null);
   };
 
   const confirmDelete = (contact: Contact, due: number) => {
@@ -81,13 +124,13 @@ export function ContactScreen({
         ? `Remove ${contact.name} from Contacts? Their pending due balance (${formatTaka(due)}) will remain safely in Due Book.`
         : `Remove ${contact.name} from Contacts?`,
       [
-        { text: 'Cancel', style: 'cancel' },
+        { text: t.cancel, style: 'cancel' },
         {
-          text: 'Delete',
+          text: t.delete,
           style: 'destructive',
           onPress: () => {
             void onDeleteContact(contact.id);
-            setEditingId(null);
+            setEditing(null);
             if (expandedId === contact.id) setExpandedId(null);
           },
         },
@@ -97,246 +140,222 @@ export function ContactScreen({
 
   return (
     <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-      <Text style={styles.sectionTitle}>Contacts & Party Ledger</Text>
+      <SectionHeader
+        title={t.contactsTitle}
+        count={ofType.length}
+        action={
+          <Button
+            label={showAdd ? t.close : `+ Add ${filter === 'customer' ? 'Customer' : 'Supplier'}`}
+            tone={showAdd ? 'soft' : 'primary'}
+            compact
+            onPress={() => setShowAdd((prev) => !prev)}
+          />
+        }
+      />
 
-      <View style={styles.segment}>
-        <Pressable
-          style={[styles.segBtn, filter === 'customer' && styles.segBtnActive]}
-          onPress={() => {
-            setFilter('customer');
-            setExpandedId(null);
-            setEditingId(null);
+      <SegmentedControl
+        value={filter}
+        onChange={(next) => {
+          setFilter(next);
+          setExpandedId(null);
+          setEditing(null);
+          setVisibleCount(PAGE_SIZE);
+        }}
+        options={[
+          { key: 'customer', label: t.customers },
+          { key: 'supplier', label: t.suppliers },
+        ]}
+      />
+
+      {showAdd && (
+        <Card>
+          <Input placeholder={`New ${filter} name`} value={name} onChangeText={setName} />
+          <Input
+            placeholder="Phone (017xx-xxxxxx)"
+            keyboardType="phone-pad"
+            value={phone}
+            onChangeText={setPhone}
+          />
+          <Input placeholder="Address (optional)" value={address} onChangeText={setAddress} />
+          <Button
+            label={busy ? t.loading : `+ Save ${filter === 'customer' ? 'Customer' : 'Supplier'}`}
+            disabled={busy}
+            onPress={() => void handleAdd()}
+          />
+        </Card>
+      )}
+
+      {ofType.length > 4 && (
+        <SearchBar
+          value={query}
+          onChangeText={(txt) => {
+            setQuery(txt);
+            setVisibleCount(PAGE_SIZE);
           }}
-        >
-          <Text style={[styles.segText, filter === 'customer' && styles.segTextActive]}>
-            Customers
-          </Text>
-        </Pressable>
-        <Pressable
-          style={[styles.segBtn, filter === 'supplier' && styles.segBtnActive]}
-          onPress={() => {
-            setFilter('supplier');
-            setExpandedId(null);
-            setEditingId(null);
-          }}
-        >
-          <Text style={[styles.segText, filter === 'supplier' && styles.segTextActive]}>
-            Suppliers
-          </Text>
-        </Pressable>
-      </View>
-
-      <View style={styles.card}>
-        <TextInput
-          style={styles.input}
-          placeholder={`New ${filter} name`}
-          placeholderTextColor={colors.muted}
-          value={name}
-          onChangeText={setName}
+          placeholder="Search name, phone, or address…"
         />
-        <TextInput
-          style={styles.input}
-          placeholder="Phone (017xx-xxxxxx)"
-          placeholderTextColor={colors.muted}
-          keyboardType="phone-pad"
-          value={phone}
-          onChangeText={setPhone}
-        />
-        <TextInput
-          style={styles.input}
-          placeholder="Address (optional)"
-          placeholderTextColor={colors.muted}
-          value={address}
-          onChangeText={setAddress}
-        />
-        <Pressable
-          style={[styles.btn, busy && styles.disabled]}
-          disabled={busy}
-          onPress={() => void handleAdd()}
-        >
-          <Text style={styles.btnText}>
-            {busy ? 'Saving…' : `+ Save ${filter === 'customer' ? 'Customer' : 'Supplier'}`}
-          </Text>
-        </Pressable>
-      </View>
+      )}
 
-      {filtered.map((contact) => {
-        const due = dueOf(contact);
-        const expanded = expandedId === contact.id;
-        const editing = editingId === contact.id;
-        const ledger = expanded ? buildPartyLedger(snapshot, contact.name, contact.type) : null;
-        const statementText = expanded
-          ? buildPartyStatementText(snapshot, contact.name, contact.type)
-          : '';
+      {filtered.length === 0 ? (
+        <EmptyState
+          icon="📇"
+          title={`No ${filter}s found`}
+          subtitle={query ? 'Try a different search.' : 'Tap + Add to save your first contact.'}
+        />
+      ) : (
+        shown.map((contact) => {
+          const due = dueOf(contact);
+          const expanded = expandedId === contact.id;
+          const ledger = expanded ? buildPartyLedger(snapshot, contact.name, contact.type) : null;
+          const statementText = expanded
+            ? buildPartyStatementText(snapshot, contact.name, contact.type)
+            : '';
 
-        return (
-          <View key={contact.id} style={styles.rowCard}>
-            <View style={styles.topRow}>
-              <Pressable
-                style={styles.info}
-                onPress={() => setExpandedId(expanded ? null : contact.id)}
-              >
-                <Text style={styles.name}>{contact.name}</Text>
-                <Text style={styles.meta}>
-                  {contact.phone}
-                  {contact.address ? ` • ${contact.address}` : ''}
-                </Text>
-                {due > 0 && <Text style={styles.due}>Balance: {formatTaka(due)}</Text>}
-                <Text style={styles.ledgerLink}>
-                  {expanded ? 'Hide Ledger ▲' : 'View Ledger Statement ▼'}
-                </Text>
-              </Pressable>
-              <View style={styles.sideCol}>
-                <Pressable style={styles.callBtn} onPress={() => void openCall(contact.phone, onError)}>
-                  <Text style={styles.callText}>Call</Text>
-                </Pressable>
+          return (
+            <Card key={contact.id}>
+              <View style={styles.topRow}>
                 <Pressable
-                  style={styles.editBtn}
-                  onPress={() => (editing ? setEditingId(null) : startEdit(contact))}
+                  style={styles.info}
+                  onPress={() => setExpandedId(expanded ? null : contact.id)}
                 >
-                  <Text style={styles.editText}>{editing ? 'Close' : 'Edit'}</Text>
+                  <View style={styles.nameRow}>
+                    <Text style={styles.name} numberOfLines={1}>
+                      {contact.name}
+                    </Text>
+                    {due > 0 && <Badge label={`Due ${formatTaka(due)}`} tone="danger" />}
+                  </View>
+                  <Text style={styles.meta} numberOfLines={1}>
+                    {contact.phone}
+                    {contact.address ? ` • ${contact.address}` : ''}
+                  </Text>
+                  <Text style={styles.ledgerLink}>
+                    {expanded ? 'Hide Ledger ▲' : 'View Ledger Statement ▼'}
+                  </Text>
                 </Pressable>
-              </View>
-            </View>
-
-            {editing && (
-              <View style={styles.editBox}>
-                <TextInput
-                  style={styles.input}
-                  placeholder="Name"
-                  placeholderTextColor={colors.muted}
-                  value={editName}
-                  onChangeText={setEditName}
-                />
-                <TextInput
-                  style={styles.input}
-                  placeholder="Phone"
-                  placeholderTextColor={colors.muted}
-                  keyboardType="phone-pad"
-                  value={editPhone}
-                  onChangeText={setEditPhone}
-                />
-                <TextInput
-                  style={styles.input}
-                  placeholder="Address (optional)"
-                  placeholderTextColor={colors.muted}
-                  value={editAddress}
-                  onChangeText={setEditAddress}
-                />
-                <View style={styles.actionRow}>
+                <View style={styles.sideCol}>
                   <Pressable
-                    style={[styles.btn, styles.flex, busy && styles.disabled]}
-                    disabled={busy}
-                    onPress={() => void handleSaveEdit()}
+                    style={styles.callBtn}
+                    onPress={() => void openCall(contact.phone, onError)}
                   >
-                    <Text style={styles.btnText}>Save</Text>
+                    <Text style={styles.callText}>Call</Text>
                   </Pressable>
-                  <Pressable
-                    style={[styles.delBtn, styles.flex]}
-                    onPress={() => confirmDelete(contact, due)}
-                  >
-                    <Text style={styles.delText}>Delete</Text>
-                  </Pressable>
+                  <Button label={t.edit} tone="soft" compact onPress={() => openEdit(contact)} />
                 </View>
               </View>
-            )}
 
-            {expanded && ledger && (
-              <View style={styles.ledgerBox}>
-                <Text style={styles.ledgerTitle}>
-                  Transaction History ({ledger.entries.length})
-                </Text>
-                {ledger.entries.length === 0 ? (
-                  <Text style={styles.meta}>No transactions recorded yet.</Text>
-                ) : (
-                  ledger.entries.slice(0, 8).map((entry) => {
-                    const bill = contact.type === 'customer' ? entry.debit : entry.credit;
-                    const paid = contact.type === 'customer' ? entry.credit : entry.debit;
-                    return (
-                      <View key={entry.id} style={styles.ledgerRow}>
-                        <View style={styles.flex}>
-                          <Text style={styles.ledgerLabel} numberOfLines={1}>
-                            {entry.label}
+              {expanded && ledger && (
+                <View style={styles.ledgerBox}>
+                  <Text style={styles.ledgerTitle}>
+                    Transaction History ({ledger.entries.length})
+                  </Text>
+                  {ledger.entries.length === 0 ? (
+                    <Text style={styles.meta}>No transactions recorded yet.</Text>
+                  ) : (
+                    ledger.entries.slice(0, 10).map((entry) => {
+                      const bill = contact.type === 'customer' ? entry.debit : entry.credit;
+                      const paid = contact.type === 'customer' ? entry.credit : entry.debit;
+                      return (
+                        <View key={entry.id} style={styles.ledgerRow}>
+                          <View style={styles.flex}>
+                            <Text style={styles.ledgerLabel} numberOfLines={1}>
+                              {entry.label}
+                            </Text>
+                            <Text style={styles.meta}>{formatDate(entry.date)}</Text>
+                          </View>
+                          <Text style={styles.ledgerAmt}>
+                            {bill > 0 ? `${formatTaka(bill)} ` : ''}
+                            {paid > 0 ? `(Cr ${formatTaka(paid)})` : ''}
                           </Text>
-                          <Text style={styles.meta}>{formatDate(entry.date)}</Text>
                         </View>
-                        <Text style={styles.ledgerAmt}>
-                          {bill > 0 ? `${formatTaka(bill)} ` : ''}
-                          {paid > 0 ? `(Paid ${formatTaka(paid)})` : ''}
-                        </Text>
-                      </View>
-                    );
-                  })
-                )}
+                      );
+                    })
+                  )}
 
-                <View style={styles.actionRow}>
-                  <Pressable
-                    style={styles.waBtn}
-                    onPress={() => void openWhatsApp(contact.phone, statementText, onError)}
-                  >
-                    <Text style={styles.waText}>WhatsApp Statement</Text>
-                  </Pressable>
-                  <Pressable
-                    style={styles.shareBtn}
-                    onPress={() => void shareText(statementText, onError)}
-                  >
-                    <Text style={styles.shareText}>Share</Text>
-                  </Pressable>
+                  <View style={styles.actionRow}>
+                    <Pressable
+                      style={styles.waBtn}
+                      onPress={() => void openWhatsApp(contact.phone, statementText, onError)}
+                    >
+                      <Text style={styles.waText}>WhatsApp Statement</Text>
+                    </Pressable>
+                    <Button
+                      label="Share"
+                      compact
+                      onPress={() => void shareText(statementText, onError)}
+                      style={styles.shareFlex}
+                    />
+                  </View>
                 </View>
-              </View>
-            )}
-          </View>
-        );
-      })}
+              )}
+            </Card>
+          );
+        })
+      )}
+
+      <LoadMoreButton
+        shown={shown.length}
+        total={filtered.length}
+        onPress={() => setVisibleCount((c) => c + PAGE_SIZE)}
+      />
+
+      <SheetModal
+        visible={editing !== null}
+        title="Edit Contact"
+        onClose={() => setEditing(null)}
+      >
+        <Input placeholder="Name" value={editName} onChangeText={setEditName} />
+        <Input
+          placeholder="Phone"
+          keyboardType="phone-pad"
+          value={editPhone}
+          onChangeText={setEditPhone}
+        />
+        <Input
+          placeholder="Address (optional)"
+          value={editAddress}
+          onChangeText={setEditAddress}
+        />
+        <View style={styles.actionRow}>
+          <Button
+            label={busy ? t.loading : t.save}
+            disabled={busy}
+            onPress={() => void handleSaveEdit()}
+            style={styles.flex}
+          />
+          {editing && (
+            <Button
+              label={t.delete}
+              tone="danger"
+              disabled={busy}
+              onPress={() => confirmDelete(editing, dueOf(editing))}
+              style={styles.flex}
+            />
+          )}
+        </View>
+      </SheetModal>
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { padding: 14, gap: 10 },
+  container: { padding: 14, gap: 10, paddingBottom: 24 },
   flex: { flex: 1 },
-  sectionTitle: { fontSize: 16, fontWeight: '800', color: colors.ink },
-  segment: { flexDirection: 'row', backgroundColor: colors.surface, borderRadius: 10, padding: 4, borderWidth: 1, borderColor: colors.border },
-  segBtn: { flex: 1, paddingVertical: 9, borderRadius: 8, alignItems: 'center' },
-  segBtnActive: { backgroundColor: colors.brandYellow },
-  segText: { fontSize: 13, fontWeight: '700', color: colors.muted },
-  segTextActive: { color: colors.ink, fontWeight: '800' },
-  card: { backgroundColor: colors.surface, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: colors.border, gap: 8 },
-  input: {
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    backgroundColor: colors.bg,
-    color: colors.ink,
-  },
-  btn: { backgroundColor: colors.brandYellow, paddingVertical: 11, borderRadius: 8, alignItems: 'center' },
-  btnText: { color: colors.ink, fontWeight: '800' },
-  delBtn: { backgroundColor: colors.dangerSoft, paddingVertical: 11, borderRadius: 8, alignItems: 'center' },
-  delText: { color: colors.danger, fontWeight: '800' },
-  rowCard: { backgroundColor: colors.surface, padding: 12, borderRadius: 10, borderWidth: 1, borderColor: colors.border, gap: 10 },
   topRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
-  sideCol: { gap: 6 },
+  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
+  sideCol: { gap: 6, minWidth: 68 },
   info: { flex: 1, gap: 2 },
   name: { fontSize: 14, fontWeight: '800', color: colors.ink },
   meta: { fontSize: 12, color: colors.muted },
-  due: { fontSize: 12, fontWeight: '800', color: colors.danger },
   ledgerLink: { fontSize: 11, fontWeight: '800', color: colors.blue, marginTop: 2 },
-  callBtn: { backgroundColor: colors.successSoft, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 8, alignItems: 'center' },
+  callBtn: { backgroundColor: colors.successSoft, paddingHorizontal: 12, paddingVertical: 7, borderRadius: radius.sm, alignItems: 'center' },
   callText: { color: colors.success, fontWeight: '800', fontSize: 12 },
-  editBtn: { backgroundColor: colors.bg, paddingHorizontal: 14, paddingVertical: 7, borderRadius: 8, alignItems: 'center', borderWidth: 1, borderColor: colors.border },
-  editText: { color: colors.ink, fontWeight: '800', fontSize: 11 },
-  editBox: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 10, gap: 8 },
   ledgerBox: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 10, gap: 8 },
   ledgerTitle: { fontSize: 13, fontWeight: '800', color: colors.ink },
   ledgerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   ledgerLabel: { fontSize: 12, fontWeight: '700', color: colors.ink },
   ledgerAmt: { fontSize: 12, fontWeight: '800', color: colors.ink },
-  actionRow: { flexDirection: 'row', gap: 8, marginTop: 4 },
-  waBtn: { flex: 2, backgroundColor: '#DCFCE7', borderWidth: 1, borderColor: '#86EFAC', paddingVertical: 9, borderRadius: 8, alignItems: 'center' },
+  actionRow: { flexDirection: 'row', gap: 8, marginTop: 4, alignItems: 'center' },
+  waBtn: { flex: 2, backgroundColor: '#DCFCE7', borderWidth: 1, borderColor: '#86EFAC', paddingVertical: 9, borderRadius: radius.sm, alignItems: 'center' },
   waText: { color: '#15803D', fontWeight: '900', fontSize: 12 },
-  shareBtn: { flex: 1, backgroundColor: colors.brandYellow, paddingVertical: 9, borderRadius: 8, alignItems: 'center' },
-  shareText: { color: colors.ink, fontWeight: '900', fontSize: 12 },
-  disabled: { opacity: 0.45 },
+  shareFlex: { flex: 1 },
 });

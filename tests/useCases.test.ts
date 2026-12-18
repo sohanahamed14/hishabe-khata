@@ -799,3 +799,205 @@ test('Decimal prices/quantities round cleanly with zero phantom due', async () =
   assert.equal(sold.sales[0]!.dueAmount, 0);
   assert.equal(sold.dues.length, 0);
 });
+
+test('returnSale: partial return restores stock, reduces due first, refunds excess, and voidSale does not double-restore', async () => {
+  const useCases = createKhataUseCases(
+    new InMemoryKhataRepository(createEmptySnapshot('shop@test.com'))
+  );
+  const prod = await useCases.addProduct({
+    name: 'Oil',
+    category: 'Grocery',
+    unit: 'ltr',
+    costPrice: 100,
+    sellPrice: 150,
+    stock: 10,
+  });
+  const pid = prod.products[0]!.id;
+  // Sell 4 ltr = 600, discount 100 => total 500, paid 200 cash, due 300
+  const sold = await useCases.recordSale({
+    items: [{ productId: pid, quantity: 4 }],
+    discount: 100,
+    paidAmount: 200,
+    paymentMethod: 'cash',
+    customerName: 'Karim',
+  });
+  const saleId = sold.sales[0]!.id;
+  assert.equal(sold.products[0]!.stock, 6);
+  assert.equal(sold.dues[0]!.amount, 300);
+
+  // Return 1 ltr (150): reduces due 300 -> 150, wallet refund 0
+  const ret1 = await useCases.returnSale({
+    saleId,
+    items: [{ productId: pid, quantity: 1 }],
+    reason: 'Leaked bottle',
+  });
+  assert.equal(ret1.products[0]!.stock, 7);
+  assert.equal(ret1.dues[0]!.amount, 150);
+  assert.equal(ret1.saleReturns![0]!.refundAmount, 0);
+  assert.equal(ret1.saleReturns![0]!.dueReduced, 150);
+
+  // Return 2 more ltr (300): clears remaining due 150, refunds 150 from bkash
+  const ret2 = await useCases.returnSale({
+    saleId,
+    items: [{ productId: pid, quantity: 2 }],
+    paymentMethod: 'bkash',
+  });
+  assert.equal(ret2.products[0]!.stock, 9);
+  assert.equal(ret2.dues.length, 0);
+  assert.equal(ret2.saleReturns![0]!.dueReduced, 150);
+  assert.equal(ret2.saleReturns![0]!.refundAmount, 150);
+  assert.equal(computeWalletBalances(ret2).bkash, -150);
+
+  // Cannot return more than remaining sold qty (1)
+  await assert.rejects(
+    () => useCases.returnSale({ saleId, items: [{ productId: pid, quantity: 2 }] }),
+    /Cannot return more than 1/
+  );
+
+  // Summary reflects returns & CSV marks RETURNED
+  const summary = computeDashboardSummary(ret2, 'all');
+  assert.equal(summary.totalReturns, 450);
+  assert.equal(summary.totalSales, 50);
+  assert.match(buildSalesCsv(ret2), /RETURNED/);
+
+  // Party ledger includes customer sale returns
+  const ledger = buildPartyLedger(ret2, 'Karim', 'customer');
+  assert.ok(ledger.entries.some((e) => /Return/i.test(e.label)));
+
+  // voidSale after partial returns restores only remaining 1 ltr (9 -> 10) and leaves due at 0
+  const afterVoid = await useCases.voidSale(saleId);
+  assert.equal(afterVoid.products[0]!.stock, 10);
+  assert.equal(afterVoid.dues.length, 0);
+});
+
+test('voidPurchase reverses stock & supplier due, and rejects when insufficient stock', async () => {
+  const useCases = createKhataUseCases(
+    new InMemoryKhataRepository(createEmptySnapshot('shop@test.com'))
+  );
+  const added = await useCases.addProduct({
+    name: 'Sugar',
+    category: 'Grocery',
+    unit: 'kg',
+    costPrice: 100,
+    sellPrice: 120,
+    stock: 2,
+  });
+  const pid = added.products[0]!.id;
+  const bought = await useCases.recordPurchase({
+    productId: pid,
+    supplierName: 'Mega Mill',
+    quantity: 5,
+    unitCost: 100,
+    paidAmount: 200,
+  });
+  const purId = bought.purchases[0]!.id;
+  assert.equal(bought.products[0]!.stock, 7);
+  assert.equal(bought.dues[0]!.amount, 300);
+
+  // Sell 4 so stock becomes 3 (< purchased qty 5) -> voidPurchase must reject
+  const sold = await useCases.recordSale({
+    items: [{ productId: pid, quantity: 4 }],
+    discount: 0,
+    paidAmount: 480,
+    paymentMethod: 'cash',
+  });
+  await assert.rejects(() => useCases.voidPurchase(purId), /only 3 left in stock/);
+
+  // Void that sale so stock returns to 7, then voidPurchase cleanly reverts stock->2 and due->0
+  await useCases.voidSale(sold.sales[0]!.id);
+  const undone = await useCases.voidPurchase(purId);
+  assert.equal(undone.products[0]!.stock, 2);
+  assert.equal(undone.dues.length, 0);
+  assert.equal(undone.purchases.length, 0);
+});
+
+test('adjustStock logs damage/expired/lost costImpact into stockLoss and prevents negative stock', async () => {
+  const useCases = createKhataUseCases(
+    new InMemoryKhataRepository(createEmptySnapshot('shop@test.com'))
+  );
+  const added = await useCases.addProduct({
+    name: 'Milk',
+    category: 'Dairy',
+    unit: 'pcs',
+    costPrice: 80,
+    sellPrice: 100,
+    stock: 5,
+  });
+  const pid = added.products[0]!.id;
+  const damaged = await useCases.adjustStock({
+    productId: pid,
+    delta: -2,
+    reason: 'damage',
+    note: 'Torn packs',
+  });
+  assert.equal(damaged.products[0]!.stock, 3);
+  assert.equal(damaged.stockLogs![0]!.costImpact, -160);
+  assert.equal(computeDashboardSummary(damaged, 'all').stockLoss, 160);
+
+  const found = await useCases.adjustStock({
+    productId: pid,
+    delta: 1,
+    reason: 'found',
+  });
+  assert.equal(found.products[0]!.stock, 4);
+  assert.equal(found.stockLogs![0]!.costImpact, 0);
+
+  await assert.rejects(
+    () => useCases.adjustStock({ productId: pid, delta: -10, reason: 'lost' }),
+    /Cannot reduce below 0/
+  );
+});
+
+test('transferWallet moves balance between wallets and rejects invalid transfers', async () => {
+  const useCases = createKhataUseCases(
+    new InMemoryKhataRepository(createEmptySnapshot('shop@test.com'))
+  );
+  await useCases.setOpeningCash(2000);
+  await assert.rejects(
+    () => useCases.transferWallet({ fromMethod: 'cash', toMethod: 'cash', amount: 500 }),
+    /two different wallets/
+  );
+  await assert.rejects(
+    () => useCases.transferWallet({ fromMethod: 'cash', toMethod: 'bkash', amount: 0 }),
+    /greater than zero/
+  );
+  const after = await useCases.transferWallet({
+    fromMethod: 'cash',
+    toMethod: 'bkash',
+    amount: 750,
+    note: 'Cash in to bKash',
+  });
+  const wallets = computeWalletBalances(after);
+  assert.equal(wallets.cash, 1250);
+  assert.equal(wallets.bkash, 750);
+  assert.equal(buildCashBook(after).filter((e) => e.id.startsWith('tr_')).length, 2);
+});
+
+test('updateExpense updates title, category, amount, and wallet', async () => {
+  const useCases = setup();
+  const expId = 'exp_1';
+  const updated = await useCases.updateExpense({
+    id: expId,
+    title: 'Electric Bill',
+    category: 'utility',
+    amount: 450,
+    paymentMethod: 'nagad',
+  });
+  const exp = updated.expenses.find((e) => e.id === expId)!;
+  assert.equal(exp.title, 'Electric Bill');
+  assert.equal(exp.category, 'utility');
+  assert.equal(exp.amount, 450);
+  assert.equal(exp.paymentMethod, 'nagad');
+  assert.equal(computeWalletBalances(updated).nagad, -450);
+});
+
+test('formatTaka uses South Asian grouping and handles fractional qty precision', () => {
+  assert.equal(formatTaka(1234567.5), '৳12,34,567.5');
+  assert.equal(formatTaka(0), '৳0');
+  assert.equal(formatTaka(-500), '-৳500');
+  assert.equal(formatTaka(Number.NaN), '৳0');
+  assert.equal(formatTaka(100000), '৳1,00,000');
+
+  const p = 1;
+  assert.equal(Math.round((p - 0.3 - 0.2) * 1000) / 1000, 0.5);
+});

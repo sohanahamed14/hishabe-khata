@@ -7,6 +7,7 @@ export type ExpenseCategory = 'rent' | 'utility' | 'transport' | 'salary' | 'oth
 export type Period = 'today' | 'week' | 'month' | 'all';
 export type StaffRole = 'owner' | 'manager' | 'sales';
 export type WalletBalances = Record<PaymentMethod, number>;
+export type StockAdjustReason = 'damage' | 'expired' | 'lost' | 'recount' | 'found' | 'restock' | 'return';
 
 export interface ShopProfile {
   shopName: string;
@@ -194,10 +195,54 @@ export interface ReorderItem {
   reason: 'low-stock' | 'expiring';
 }
 
+export interface SaleReturnItem {
+  productId: string;
+  productName: string;
+  unit?: string;
+  quantity: number;
+  unitPrice: number;
+  unitCost: number;
+}
+
+export interface SaleReturn {
+  id: string;
+  saleId: string;
+  customerName?: string;
+  items: SaleReturnItem[];
+  returnSubtotal: number;
+  dueReduced: number;
+  refundAmount: number;
+  paymentMethod: PaymentMethod;
+  reason?: string;
+  createdAt: string;
+}
+
+export interface StockLog {
+  id: string;
+  productId: string;
+  productName: string;
+  unit?: string;
+  delta: number;
+  reason: StockAdjustReason;
+  note?: string;
+  costImpact: number;
+  createdAt: string;
+}
+
+export interface WalletTransfer {
+  id: string;
+  fromMethod: PaymentMethod;
+  toMethod: PaymentMethod;
+  amount: number;
+  note?: string;
+  createdAt: string;
+}
+
 export interface KhataSnapshot {
   shop: ShopProfile;
   products: Product[];
   sales: Sale[];
+  saleReturns?: SaleReturn[];
   purchases: Purchase[];
   dues: Due[];
   manualDues?: ManualDue[];
@@ -206,6 +251,8 @@ export interface KhataSnapshot {
   contacts: Contact[];
   openingCash: number;
   cashAdjustments: CashAdjustment[];
+  walletTransfers?: WalletTransfer[];
+  stockLogs?: StockLog[];
   emiPlans: EmiPlan[];
   staff: StaffMember[];
   trash: TrashItem[];
@@ -230,11 +277,13 @@ export interface TopProduct {
 export interface DashboardSummary {
   // Period-based
   totalSales: number;
+  totalReturns: number;
   salesCount: number;
   totalPurchases: number;
   totalExpenses: number;
   grossProfit: number;
   netProfit: number;
+  stockLoss: number;
   cashIn: number;
   cashOut: number;
   cashBalance: number;
