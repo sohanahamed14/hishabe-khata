@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { AddContactInput, UpdateContactInput } from '../../application/useCases';
 import {
   buildPartyLedger,
@@ -20,7 +20,7 @@ import {
   SegmentedControl,
   SheetModal,
 } from '../components/ui';
-import { openCall, openWhatsApp, shareText } from '../contactActions';
+import { confirmAction, openCall, openWhatsApp, shareText } from '../contactActions';
 import { copy, type Lang } from '../i18n';
 import { colors, radius } from '../theme';
 
@@ -121,23 +121,17 @@ export function ContactScreen({
   };
 
   const confirmDelete = (contact: Contact, due: number) => {
-    Alert.alert(
+    confirmAction(
       'Delete Contact?',
       due > 0
         ? `Remove ${contact.name} from Contacts? Their pending due balance (${formatTaka(due)}) will remain safely in Due Book.`
         : `Remove ${contact.name} from Contacts?`,
-      [
-        { text: t.cancel, style: 'cancel' },
-        {
-          text: t.delete,
-          style: 'destructive',
-          onPress: () => {
-            void onDeleteContact(contact.id);
-            setEditing(null);
-            if (expandedId === contact.id) setExpandedId(null);
-          },
-        },
-      ]
+      () => {
+        void onDeleteContact(contact.id);
+        setEditing(null);
+        if (expandedId === contact.id) setExpandedId(null);
+      },
+      { confirmLabel: t.delete, cancelLabel: t.cancel, destructive: true }
     );
   };
 

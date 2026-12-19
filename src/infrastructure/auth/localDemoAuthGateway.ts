@@ -67,6 +67,10 @@ export class LocalDemoAuthGateway implements AuthGateway {
   ): Promise<SendEmailLinkResult> {
     const state = await this.ensureLoaded();
     const code = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const entries = Object.entries(state.linkCodes);
+    if (entries.length >= 25) {
+      state.linkCodes = Object.fromEntries(entries.slice(-24));
+    }
     state.linkCodes[code] = email;
     await this.persist(state);
     return {

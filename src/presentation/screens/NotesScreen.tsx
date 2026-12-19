@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { AddNoteInput } from '../../application/useCases';
 import type { ShopNote } from '../../domain/types';
 import { Badge, Button, Card, EmptyState, Input, SectionHeader } from '../components/ui';
+import { confirmAction } from '../contactActions';
 import { copy, type Lang } from '../i18n';
 import { colors, radius } from '../theme';
 
@@ -38,10 +39,11 @@ export function NotesScreen({
   };
 
   const confirmDelete = (note: ShopNote) => {
-    Alert.alert('Delete Note?', note.text, [
-      { text: t.cancel, style: 'cancel' },
-      { text: t.delete, style: 'destructive', onPress: () => void onDeleteNote(note.id) },
-    ]);
+    confirmAction('Delete Note?', note.text, () => onDeleteNote(note.id), {
+      confirmLabel: t.delete,
+      cancelLabel: t.cancel,
+      destructive: true,
+    });
   };
 
   const pending = notes.filter((n) => !n.done);

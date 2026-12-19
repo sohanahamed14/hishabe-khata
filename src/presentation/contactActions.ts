@@ -1,6 +1,6 @@
 // LAYER 4: PRESENTATION — Opens the phone's own Dialer / SMS / WhatsApp / Share sheet.
 
-import { Linking, Platform, Share } from 'react-native';
+import { Alert, Linking, Platform, Share } from 'react-native';
 
 function cleanPhone(phone: string): string {
   return phone.replace(/[^\d+]/g, '');
@@ -71,4 +71,30 @@ export function parseNumberInput(raw: string): number {
   if (!cleaned) return NaN;
   const parsed = Number(cleaned);
   return Number.isFinite(parsed) ? parsed : NaN;
+}
+
+// Cross-platform confirmation dialog (Alert.alert is a no-op on React Native Web).
+export function confirmAction(
+  title: string,
+  message: string,
+  onConfirm: () => unknown,
+  options?: { confirmLabel?: string; cancelLabel?: string; destructive?: boolean }
+): void {
+  const confirmLabel = options?.confirmLabel ?? 'Confirm';
+  const cancelLabel = options?.cancelLabel ?? 'Cancel';
+  if (Platform.OS === 'web') {
+    const fn = (globalThis as { confirm?: (msg: string) => boolean }).confirm;
+    if (typeof fn !== 'function' || fn(`${title}\n\n${message}`)) {
+      void onConfirm();
+    }
+    return;
+  }
+  Alert.alert(title, message, [
+    { text: cancelLabel, style: 'cancel' },
+    {
+      text: confirmLabel,
+      style: options?.destructive ? 'destructive' : 'default',
+      onPress: () => void onConfirm(),
+    },
+  ]);
 }

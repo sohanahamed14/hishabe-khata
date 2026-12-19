@@ -16,6 +16,7 @@ import type {
   HoldCartInput,
   KhataUseCases,
   QuickSaleInput,
+  RecordBulkPurchaseInput,
   RecordPurchaseInput,
   RecordSaleInput,
   RestockInput,
@@ -159,6 +160,11 @@ export function useKhata(useCases: KhataUseCases, enabled = true) {
         runAction(() => useCases.returnSale(input), 'Return processed & stock/wallet updated.'),
       recordPurchase: (input: RecordPurchaseInput) =>
         runAction(() => useCases.recordPurchase(input), 'Purchase saved & stock updated.'),
+      recordBulkPurchase: (input: RecordBulkPurchaseInput) =>
+        runAction(
+          () => useCases.recordBulkPurchase(input),
+          `Saved ${input.items.length} purchase item(s) & updated stock.`
+        ),
       voidPurchase: (purchaseId: string) =>
         runAction(() => useCases.voidPurchase(purchaseId), 'Purchase undone & stock reversed.'),
       addProduct: (input: AddProductInput) =>

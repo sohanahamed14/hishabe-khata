@@ -1,5 +1,5 @@
 import React, { memo, useCallback, useMemo, useState } from 'react';
-import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { ReturnSaleInput } from '../../application/useCases';
 import {
   buildReceiptText,
@@ -25,7 +25,7 @@ import {
   SegmentedControl,
   SheetModal,
 } from '../components/ui';
-import { parseNumberInput, shareText } from '../contactActions';
+import { confirmAction, parseNumberInput, shareText } from '../contactActions';
 import { copy, type Lang } from '../i18n';
 import { colors, radius, shadows } from '../theme';
 
@@ -210,13 +210,11 @@ export function SalesHistoryScreen({
 
   const confirmVoid = useCallback(
     (sale: Sale) => {
-      Alert.alert(
+      confirmAction(
         'Void this sale?',
         `${describeSale(sale)} — ${formatTaka(sale.totalAmount)}\nRemaining stock will be restored and remaining due reduced.`,
-        [
-          { text: t.cancel, style: 'cancel' },
-          { text: t.voidSale, style: 'destructive', onPress: () => void onVoid(sale.id) },
-        ]
+        () => onVoid(sale.id),
+        { confirmLabel: t.voidSale, cancelLabel: t.cancel, destructive: true }
       );
     },
     [t.cancel, t.voidSale, onVoid]
@@ -260,14 +258,27 @@ export function SalesHistoryScreen({
 
   const previewRefund = useMemo(() => {
     if (!returningSale) return 0;
+    const priorReturns = (snapshot.saleReturns ?? []).filter((r) => r.saleId === returningSale.id);
     const priorTotal = getSaleReturnedTotal(snapshot.saleReturns, returningSale.id);
     const maxRef = Math.max(0, roundMoney(returningSale.totalAmount - priorTotal));
-    let sum = 0;
+    let rawSum = 0;
     for (const item of returningSale.items) {
       const q = parseNumberInput(returnQtyMap[item.productId] ?? '');
-      if (Number.isFinite(q) && q > 0) sum += q * item.unitPrice;
+      if (Number.isFinite(q) && q > 0) rawSum += q * item.unitPrice;
     }
-    return Math.min(maxRef, roundMoney(sum));
+    rawSum = roundMoney(rawSum);
+    let taxRefund = 0;
+    if (
+      returningSale.taxPercent &&
+      returningSale.taxPercent > 0 &&
+      returningSale.taxAmount &&
+      returningSale.taxAmount > 0
+    ) {
+      const prevTax = roundMoney(priorReturns.reduce((s, r) => s + (r.taxAmount ?? 0), 0));
+      const remTax = Math.max(0, roundMoney(returningSale.taxAmount - prevTax));
+      taxRefund = Math.min(remTax, roundMoney((rawSum * returningSale.taxPercent) / 100));
+    }
+    return Math.min(maxRef, roundMoney(rawSum + taxRefund));
   }, [returningSale, returnQtyMap, snapshot.saleReturns]);
 
   return (

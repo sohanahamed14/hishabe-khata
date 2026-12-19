@@ -18,8 +18,11 @@ import {
   buildReportText,
   buildSalesCsv,
   buildStockCsv,
+  computeDailyTrend,
   computeDashboardSummary,
+  computeDeadStock,
   computeExpenseBreakdown,
+  computeOverdueDuesSummary,
   computePaymentBreakdown,
   computeWalletBalances,
   formatDate,
@@ -1258,4 +1261,178 @@ test('analytics breakdowns, Day-End Tally, bilingual templates, and Dues/Expense
   const expCsv = buildExpensesCsv(snapshot);
   assert.match(expCsv, /^Date,Title,Category,Amount,Wallet/);
   assert.match(expCsv, /Shop Electricity Bill/);
+});
+
+test('returnSale on VAT invoice refunds proportional tax and keeps grossProfit exact', async () => {
+  const useCases = createKhataUseCases(
+    new InMemoryKhataRepository(createEmptySnapshot('shop@test.com'))
+  );
+  const added = await useCases.addProduct({
+    name: 'Headset',
+    category: 'Electronics',
+    costPrice: 400,
+    sellPrice: 500,
+    stock: 10,
+  });
+  const pid = added.products[0]!.id;
+  // 2 x 500 = 1000 + 10% VAT (100) = 1100; cost = 800 -> grossProfit = 200
+  const sold = await useCases.recordSale({
+    items: [{ productId: pid, quantity: 2 }],
+    discount: 0,
+    taxPercent: 10,
+    paidAmount: 1100,
+    paymentMethod: 'cash',
+  });
+  const saleId = sold.sales[0]!.id;
+
+  // Return 1 unit -> 500 + 50 VAT = 550 refund; remaining 1 unit profit = 100
+  const ret1 = await useCases.returnSale({
+    saleId,
+    items: [{ productId: pid, quantity: 1 }],
+  });
+  assert.equal(ret1.saleReturns![0]!.returnSubtotal, 550);
+  assert.equal(ret1.saleReturns![0]!.taxAmount, 50);
+  const s1 = computeDashboardSummary(ret1, 'all');
+  assert.equal(s1.totalSales, 550);
+  assert.equal(s1.grossProfit, 100);
+  assert.equal(s1.netProfit, 100);
+
+  // Return 2nd unit -> totalSales = 0, grossProfit = 0 (never negative -100)
+  const ret2 = await useCases.returnSale({
+    saleId,
+    items: [{ productId: pid, quantity: 1 }],
+  });
+  const s2 = computeDashboardSummary(ret2, 'all');
+  assert.equal(s2.totalSales, 0);
+  assert.equal(s2.grossProfit, 0);
+  assert.equal(s2.netProfit, 0);
+});
+
+test('recordSale supports custom bargained unitPrice per cart line', async () => {
+  const useCases = createKhataUseCases(
+    new InMemoryKhataRepository(createEmptySnapshot('shop@test.com'))
+  );
+  const added = await useCases.addProduct({
+    name: 'Shirt',
+    category: 'General',
+    costPrice: 300,
+    sellPrice: 500,
+    stock: 5,
+  });
+  const pid = added.products[0]!.id;
+
+  await assert.rejects(
+    () =>
+      useCases.recordSale({
+        items: [{ productId: pid, quantity: 1, unitPrice: 0 }],
+        discount: 0,
+        paidAmount: 0,
+        paymentMethod: 'cash',
+      }),
+    /selling price must be greater than zero/
+  );
+
+  const sold = await useCases.recordSale({
+    items: [{ productId: pid, quantity: 2, unitPrice: 450 }],
+    discount: 0,
+    paidAmount: 900,
+    paymentMethod: 'cash',
+  });
+  assert.equal(sold.sales[0]!.items[0]!.unitPrice, 450);
+  assert.equal(sold.sales[0]!.totalAmount, 900);
+  assert.equal(computeDashboardSummary(sold, 'all').grossProfit, 300);
+});
+
+test('recordBulkPurchase records multi-item supplier invoice, allocates payment, and tracks single due', async () => {
+  const useCases = createKhataUseCases(
+    new InMemoryKhataRepository(createEmptySnapshot('shop@test.com'))
+  );
+  const s1 = await useCases.addProduct({
+    name: 'Rice',
+    category: 'Grocery',
+    unit: 'kg',
+    costPrice: 60,
+    sellPrice: 75,
+    stock: 10,
+  });
+  const s2 = await useCases.addProduct({
+    name: 'Oil',
+    category: 'Grocery',
+    unit: 'L',
+    costPrice: 150,
+    sellPrice: 180,
+    stock: 4,
+  });
+  const p1 = s1.products[0]!.id;
+  const p2 = s2.products[0]!.id;
+
+  await assert.rejects(
+    () =>
+      useCases.recordBulkPurchase({
+        supplierName: 'Dhaka Wholesale',
+        items: [],
+        paidAmount: 0,
+      }),
+    /at least one item/
+  );
+
+  // Rice: 20 x 65 = 1300; Oil: 10 x 155 = 1550 -> total 2850, paid 2000 via bkash, due 850
+  const after = await useCases.recordBulkPurchase({
+    supplierName: 'Dhaka Wholesale',
+    items: [
+      { productId: p1, quantity: 20, unitCost: 65 },
+      { productId: p2, quantity: 10, unitCost: 155 },
+    ],
+    paidAmount: 2000,
+    paymentMethod: 'bkash',
+  });
+  assert.equal(after.purchases.length, 2);
+  assert.equal(after.products.find((p) => p.id === p1)!.stock, 30);
+  assert.equal(after.products.find((p) => p.id === p1)!.costPrice, 65);
+  assert.equal(after.products.find((p) => p.id === p2)!.stock, 14);
+  assert.equal(after.products.find((p) => p.id === p2)!.costPrice, 155);
+  assert.equal(after.dues.length, 1);
+  assert.equal(after.dues[0]!.type, 'supplier');
+  assert.equal(after.dues[0]!.amount, 850);
+  assert.equal(computeWalletBalances(after).bkash, -2000);
+});
+
+test('computeDailyTrend, computeDeadStock, computeOverdueDuesSummary & corrupt backup sanitization', async () => {
+  const snapshot = createSeedSnapshot();
+  const now = new Date();
+  const trend = computeDailyTrend(snapshot, 7, now);
+  assert.equal(trend.length, 7);
+  // Today is last bucket: seed has 1140 + 700 = 1840 sales, 180 expense, profit = 20
+  assert.equal(trend[6]!.sales, 1840);
+  assert.equal(trend[6]!.expenses, 180);
+  assert.equal(trend[6]!.profit, 20);
+
+  // In seed: p1, p2, p5 sold recently; p3 (22 * 118 = 2596) & p4 (3 * 190 = 570) unsold -> dead stock
+  const dead = computeDeadStock(snapshot, 30, now);
+  assert.equal(dead.length, 2);
+  assert.equal(dead[0]!.productId, 'p3');
+  assert.equal(dead[0]!.tiedUpCapital, 2596);
+
+  // Overdue customer dues >= 2 days: Rahim Store (3 days ago, 850) qualifies; Karim Mia (1 day) does not
+  const overdue = computeOverdueDuesSummary(snapshot, 2, now);
+  assert.equal(overdue.count, 1);
+  assert.equal(overdue.totalAmount, 850);
+
+  // Corrupt array entries inside backup JSON are stripped cleanly on import
+  const useCases = createKhataUseCases(
+    new InMemoryKhataRepository(createEmptySnapshot('shop@test.com'))
+  );
+  const corrupt = JSON.stringify({
+    shop: { shopName: 'Safe Shop', ownerName: 'Owner', phone: '' },
+    products: [null, 'bad', 123, snapshot.products[0]],
+    sales: [null],
+    purchases: [],
+    dues: [],
+    duePayments: [],
+    expenses: [],
+    contacts: [],
+  });
+  const imported = await useCases.importBackup(corrupt);
+  assert.equal(imported.products.length, 1);
+  assert.equal(imported.sales.length, 0);
 });

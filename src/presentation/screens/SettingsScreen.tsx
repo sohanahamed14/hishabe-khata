@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { UpdateShopInput } from '../../application/useCases';
 import type { AuthMode, AuthUser } from '../../domain/auth';
 import type { ShopProfile } from '../../domain/types';
 import { Badge, Button, Card, Input, SectionHeader } from '../components/ui';
-import { parseNumberInput, shareText } from '../contactActions';
+import { confirmAction, parseNumberInput, shareText } from '../contactActions';
 import { copy, type Lang } from '../i18n';
 import { colors } from '../theme';
 
@@ -15,12 +15,14 @@ interface Props {
   authUser: AuthUser | null;
   authMode: AuthMode;
   busy?: boolean;
+  canLoadDemo?: boolean;
   onSignOut: () => Promise<void>;
   onOpenAuth: () => void;
   onOpenTrash: () => void;
   onUpdateShop: (input: UpdateShopInput) => Promise<boolean>;
   onExportBackup: () => Promise<string>;
   onImportBackup: (json: string) => Promise<boolean>;
+  onLoadDemoData?: () => Promise<boolean>;
   onError: (message: string) => void;
 }
 
@@ -31,12 +33,14 @@ export function SettingsScreen({
   authUser,
   authMode,
   busy = false,
+  canLoadDemo = false,
   onSignOut,
   onOpenAuth,
   onOpenTrash,
   onUpdateShop,
   onExportBackup,
   onImportBackup,
+  onLoadDemoData,
   onError,
 }: Props) {
   const t = copy[lang];
@@ -82,20 +86,24 @@ export function SettingsScreen({
   };
 
   const confirmRestore = () => {
-    Alert.alert(
+    confirmAction(
       'Restore backup?',
       'This REPLACES all data on this device with the pasted backup.',
-      [
-        { text: t.cancel, style: 'cancel' },
-        {
-          text: t.restore,
-          style: 'destructive',
-          onPress: async () => {
-            const ok = await onImportBackup(restoreText);
-            if (ok) setRestoreText('');
-          },
-        },
-      ]
+      async () => {
+        const ok = await onImportBackup(restoreText);
+        if (ok) setRestoreText('');
+      },
+      { confirmLabel: t.restore, cancelLabel: t.cancel, destructive: true }
+    );
+  };
+
+  const confirmLoadDemo = () => {
+    if (!onLoadDemoData) return;
+    confirmAction(
+      t.loadDemoData,
+      'Populate this empty shop with sample Bangladeshi grocery products, sales, dues, EMI & staff data to explore all features?',
+      () => void onLoadDemoData(),
+      { confirmLabel: 'Load Demo', cancelLabel: t.cancel }
     );
   };
 
@@ -178,6 +186,14 @@ export function SettingsScreen({
           disabled={!restoreText.trim() || busy}
           onPress={confirmRestore}
         />
+        {canLoadDemo && onLoadDemoData && (
+          <Button
+            label={t.loadDemoData}
+            tone="info"
+            disabled={busy}
+            onPress={confirmLoadDemo}
+          />
+        )}
       </Card>
     </ScrollView>
   );

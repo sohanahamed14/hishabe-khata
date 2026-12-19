@@ -1,7 +1,7 @@
 import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import type { RecordPurchaseInput } from '../../application/useCases';
-import { formatDate, formatTaka, roundMoney } from '../../domain/calculations';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import type { RecordBulkPurchaseInput, RecordPurchaseInput } from '../../application/useCases';
+import { formatDate, formatTaka, roundMoney, roundQty } from '../../domain/calculations';
 import type { Contact, PaymentMethod, Product, Purchase } from '../../domain/types';
 import { ContactPicker } from '../components/ContactPicker';
 import { MethodChips } from '../components/MethodChips';
@@ -15,7 +15,7 @@ import {
   SearchBar,
   SectionHeader,
 } from '../components/ui';
-import { parseNumberInput } from '../contactActions';
+import { confirmAction, parseNumberInput } from '../contactActions';
 import { copy, type Lang } from '../i18n';
 import { colors, methodColors, radius } from '../theme';
 
@@ -28,8 +28,17 @@ interface Props {
   contacts: Contact[];
   busy?: boolean;
   onRecordPurchase: (input: RecordPurchaseInput) => Promise<boolean>;
+  onRecordBulkPurchase: (input: RecordBulkPurchaseInput) => Promise<boolean>;
   onVoidPurchase: (purchaseId: string) => Promise<boolean>;
   onError: (msg: string) => void;
+}
+
+interface PurchaseCartLine {
+  productId: string;
+  productName: string;
+  unit: string;
+  quantity: number;
+  unitCost: number;
 }
 
 const PurchaseRow = memo(function PurchaseRow({
@@ -82,6 +91,7 @@ export function BuyScreen({
   contacts,
   busy = false,
   onRecordPurchase,
+  onRecordBulkPurchase,
   onVoidPurchase,
   onError,
 }: Props) {
@@ -91,6 +101,7 @@ export function BuyScreen({
   const [supplierName, setSupplierName] = useState('');
   const [qty, setQty] = useState('');
   const [unitCost, setUnitCost] = useState(products[0] ? String(products[0].costPrice) : '');
+  const [cart, setCart] = useState<PurchaseCartLine[]>([]);
   const [paidAmount, setPaidAmount] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
   const [historyQuery, setHistoryQuery] = useState('');
@@ -139,12 +150,14 @@ export function BuyScreen({
 
   const parsedQty = parseNumberInput(qty);
   const parsedCost = parseNumberInput(unitCost);
-  const totalCost =
+  const currentLineTotal =
     Number.isFinite(parsedQty) && Number.isFinite(parsedCost) && parsedQty > 0 && parsedCost > 0
       ? roundMoney(parsedQty * parsedCost)
       : 0;
+  const cartTotal = roundMoney(cart.reduce((sum, l) => sum + roundMoney(l.quantity * l.unitCost), 0));
+  const totalCost = cart.length > 0 ? cartTotal : currentLineTotal;
 
-  const handleSave = async () => {
+  const handleAddToCart = () => {
     if (!selected) return;
     if (!Number.isFinite(parsedQty) || parsedQty <= 0) {
       onError('Enter a valid quantity greater than zero.');
@@ -154,8 +167,65 @@ export function BuyScreen({
       onError('Enter a valid unit cost greater than zero.');
       return;
     }
-    const rawPaid = paidAmount.trim() === '' ? totalCost : parseNumberInput(paidAmount);
-    if (!Number.isFinite(rawPaid) || rawPaid < 0 || rawPaid > totalCost) {
+    const cleanQty = roundQty(parsedQty);
+    const cleanCost = roundMoney(parsedCost);
+    setCart((prev) => {
+      const idx = prev.findIndex((l) => l.productId === selected.id && l.unitCost === cleanCost);
+      if (idx >= 0) {
+        return prev.map((l, i) =>
+          i === idx ? { ...l, quantity: roundQty(l.quantity + cleanQty) } : l
+        );
+      }
+      return [
+        ...prev,
+        {
+          productId: selected.id,
+          productName: selected.name,
+          unit: selected.unit ?? 'pcs',
+          quantity: cleanQty,
+          unitCost: cleanCost,
+        },
+      ];
+    });
+    setQty('');
+  };
+
+  const handleSave = async () => {
+    if (cart.length > 0) {
+      const rawPaid = paidAmount.trim() === '' ? cartTotal : parseNumberInput(paidAmount);
+      if (!Number.isFinite(rawPaid) || rawPaid < 0 || rawPaid > cartTotal) {
+        onError('Paid amount must be between 0 and total cost.');
+        return;
+      }
+      const ok = await onRecordBulkPurchase({
+        supplierName,
+        items: cart.map((l) => ({
+          productId: l.productId,
+          quantity: l.quantity,
+          unitCost: l.unitCost,
+        })),
+        paidAmount: rawPaid,
+        paymentMethod,
+      });
+      if (ok) {
+        setCart([]);
+        setQty('');
+        setPaidAmount('');
+      }
+      return;
+    }
+
+    if (!selected) return;
+    if (!Number.isFinite(parsedQty) || parsedQty <= 0) {
+      onError('Enter a valid quantity greater than zero.');
+      return;
+    }
+    if (!Number.isFinite(parsedCost) || parsedCost <= 0) {
+      onError('Enter a valid unit cost greater than zero.');
+      return;
+    }
+    const rawPaid = paidAmount.trim() === '' ? currentLineTotal : parseNumberInput(paidAmount);
+    if (!Number.isFinite(rawPaid) || rawPaid < 0 || rawPaid > currentLineTotal) {
       onError('Paid amount must be between 0 and total cost.');
       return;
     }
@@ -175,17 +245,11 @@ export function BuyScreen({
 
   const confirmUndo = useCallback(
     (purchase: Purchase) => {
-      Alert.alert(
+      confirmAction(
         'Undo Purchase?',
         `Reverse ${purchase.productName} × ${purchase.quantity} (${formatTaka(purchase.totalCost)}) from ${purchase.supplierName}? Stock and unpaid supplier due will be adjusted.`,
-        [
-          { text: t.cancel, style: 'cancel' },
-          {
-            text: 'Undo Purchase',
-            style: 'destructive',
-            onPress: () => void onVoidPurchase(purchase.id),
-          },
-        ]
+        () => onVoidPurchase(purchase.id),
+        { confirmLabel: 'Undo Purchase', cancelLabel: t.cancel, destructive: true }
       );
     },
     [t.cancel, onVoidPurchase]
@@ -278,6 +342,42 @@ export function BuyScreen({
             onChangeText={setUnitCost}
           />
         </View>
+        {products.length > 0 && (
+          <Button
+            label={t.addToBatch}
+            tone="soft"
+            compact
+            disabled={busy || currentLineTotal <= 0}
+            onPress={handleAddToCart}
+          />
+        )}
+        {cart.length > 0 && (
+          <View style={styles.cartBox}>
+            <View style={styles.cartTop}>
+              <Text style={styles.label}>
+                {t.purchaseCart} ({cart.length}) • {formatTaka(cartTotal)}
+              </Text>
+              <Pressable onPress={() => setCart([])}>
+                <Text style={styles.undoText}>Clear</Text>
+              </Pressable>
+            </View>
+            {cart.map((line, idx) => (
+              <View key={`${line.productId}_${idx}`} style={styles.cartLine}>
+                <Text style={styles.cartLineText} numberOfLines={1}>
+                  {line.productName} × {line.quantity} {line.unit} @ {formatTaka(line.unitCost)}
+                </Text>
+                <Text style={styles.cartLineAmt}>
+                  {formatTaka(roundMoney(line.quantity * line.unitCost))}
+                </Text>
+                <Pressable
+                  onPress={() => setCart((prev) => prev.filter((_, i) => i !== idx))}
+                >
+                  <Text style={styles.undoText}>✕</Text>
+                </Pressable>
+              </View>
+            ))}
+          </View>
+        )}
         <Input
           placeholder={`Paid Now (default full: ${formatTaka(totalCost)})`}
           keyboardType="numeric"
@@ -288,7 +388,13 @@ export function BuyScreen({
         <MethodChips value={paymentMethod} onChange={setPaymentMethod} />
 
         <Button
-          label={busy ? t.loading : `Save Purchase (${formatTaka(totalCost)})`}
+          label={
+            busy
+              ? t.loading
+              : cart.length > 0
+                ? `Save ${cart.length} Item(s) (${formatTaka(totalCost)})`
+                : `Save Purchase (${formatTaka(totalCost)})`
+          }
           disabled={products.length === 0 || busy}
           onPress={() => void handleSave()}
         />
@@ -383,4 +489,16 @@ const styles = StyleSheet.create({
   undoText: { fontSize: 11, fontWeight: '800', color: colors.danger },
   emptyText: { fontSize: 12, color: colors.muted },
   disabled: { opacity: 0.45 },
+  cartBox: {
+    backgroundColor: colors.surfaceAlt,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radius.sm,
+    padding: 10,
+    gap: 6,
+  },
+  cartTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  cartLine: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  cartLineText: { flex: 1, fontSize: 12, fontWeight: '700', color: colors.ink },
+  cartLineAmt: { fontSize: 12, fontWeight: '800', color: colors.blue },
 });

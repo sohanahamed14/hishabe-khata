@@ -1,5 +1,5 @@
 import React, { memo, useCallback, useMemo, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { AddManualDueInput, CollectDueInput } from '../../application/useCases';
 import {
   buildDueReminderText,
@@ -26,7 +26,7 @@ import {
   SegmentedControl,
   SheetModal,
 } from '../components/ui';
-import { openCall, openSms, openWhatsApp, parseNumberInput, shareText } from '../contactActions';
+import { confirmAction, openCall, openSms, openWhatsApp, parseNumberInput, shareText } from '../contactActions';
 import { copy, type Lang } from '../i18n';
 import { colors, radius } from '../theme';
 
@@ -216,23 +216,18 @@ export function DueLedgerScreen({
         return;
       }
       const verb = due.type === 'customer' ? 'Collect' : 'Pay';
-      Alert.alert(
+      confirmAction(
         `${verb} ${formatTaka(amount)}?`,
         `${verb} ${formatTaka(amount)} (${settleMethod.toUpperCase()}) ${due.type === 'customer' ? 'from' : 'to'} ${due.partyName}.`,
-        [
-          { text: t.cancel, style: 'cancel' },
-          {
-            text: verb,
-            onPress: async () => {
-              const ok = await onCollectDue({
-                dueId: due.id,
-                amount,
-                paymentMethod: settleMethod,
-              });
-              if (ok) setAmounts((prev) => ({ ...prev, [due.id]: '' }));
-            },
-          },
-        ]
+        async () => {
+          const ok = await onCollectDue({
+            dueId: due.id,
+            amount,
+            paymentMethod: settleMethod,
+          });
+          if (ok) setAmounts((prev) => ({ ...prev, [due.id]: '' }));
+        },
+        { confirmLabel: verb, cancelLabel: t.cancel }
       );
     },
     [amounts, onError, settleMethod, t.cancel, onCollectDue]

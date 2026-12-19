@@ -16,9 +16,12 @@ export function useAuth(authUseCases: AuthUseCases) {
   const [demoLink, setDemoLink] = useState<string | null>(null);
   const userRef = useRef<AuthUser | null>(null);
   userRef.current = user;
+  const busyRef = useRef(false);
 
   const completeEmailLink = useCallback(
     async (linkUrl: string, emailOverride?: string) => {
+      if (busyRef.current) return false;
+      busyRef.current = true;
       setBusy(true);
       setError(null);
       setNotice(null);
@@ -32,6 +35,7 @@ export function useAuth(authUseCases: AuthUseCases) {
         setError(e instanceof Error ? e.message : 'Email link sign-in failed.');
         return false;
       } finally {
+        busyRef.current = false;
         setBusy(false);
       }
     },
@@ -74,6 +78,8 @@ export function useAuth(authUseCases: AuthUseCases) {
   }, [authUseCases, completeEmailLink]);
 
   const run = useCallback(async (action: () => Promise<void>, successMessage?: string) => {
+    if (busyRef.current) return false;
+    busyRef.current = true;
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -85,9 +91,55 @@ export function useAuth(authUseCases: AuthUseCases) {
       setError(e instanceof Error ? e.message : 'Authentication failed.');
       return false;
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   }, []);
+
+  const clearError = useCallback(() => setError(null), []);
+  const clearNotice = useCallback(() => setNotice(null), []);
+  const signIn = useCallback(
+    (email: string, password: string) =>
+      run(async () => {
+        await authUseCases.signIn(email, password);
+      }),
+    [authUseCases, run]
+  );
+  const signUp = useCallback(
+    (email: string, password: string, confirm: string) =>
+      run(async () => {
+        await authUseCases.signUp(email, password, confirm);
+      }, 'Account created.'),
+    [authUseCases, run]
+  );
+  const resetPassword = useCallback(
+    (email: string) =>
+      run(
+        () => authUseCases.resetPassword(email),
+        authUseCases.mode === 'firebase'
+          ? 'Password reset email sent. Check your inbox.'
+          : 'Demo mode: account verified (live Firebase sends a reset email).'
+      ),
+    [authUseCases, run]
+  );
+  const sendEmailLink = useCallback(
+    (email: string) =>
+      run(async () => {
+        const res = await authUseCases.sendEmailLink(email, getDefaultEmailLinkUrl());
+        setPendingEmail(email.trim().toLowerCase());
+        setDemoLink(res.demoLink ?? null);
+      }, authUseCases.mode === 'firebase' ? 'Sign-in link sent. Check your email inbox.' : 'Demo sign-in link ready below.'),
+    [authUseCases, run]
+  );
+  const signOut = useCallback(
+    () =>
+      run(async () => {
+        await authUseCases.signOut();
+        setPendingEmail('');
+        setDemoLink(null);
+      }),
+    [authUseCases, run]
+  );
 
   return {
     mode: authUseCases.mode,
@@ -98,35 +150,13 @@ export function useAuth(authUseCases: AuthUseCases) {
     notice,
     pendingEmail,
     demoLink,
-    clearError: () => setError(null),
-    clearNotice: () => setNotice(null),
-    signIn: (email: string, password: string) =>
-      run(async () => {
-        await authUseCases.signIn(email, password);
-      }),
-    signUp: (email: string, password: string, confirm: string) =>
-      run(async () => {
-        await authUseCases.signUp(email, password, confirm);
-      }, 'Account created.'),
-    resetPassword: (email: string) =>
-      run(
-        () => authUseCases.resetPassword(email),
-        authUseCases.mode === 'firebase'
-          ? 'Password reset email sent. Check your inbox.'
-          : 'Demo mode: account verified (live Firebase sends a reset email).'
-      ),
-    sendEmailLink: (email: string) =>
-      run(async () => {
-        const res = await authUseCases.sendEmailLink(email, getDefaultEmailLinkUrl());
-        setPendingEmail(email.trim().toLowerCase());
-        setDemoLink(res.demoLink ?? null);
-      }, authUseCases.mode === 'firebase' ? 'Sign-in link sent. Check your email inbox.' : 'Demo sign-in link ready below.'),
+    clearError,
+    clearNotice,
+    signIn,
+    signUp,
+    resetPassword,
+    sendEmailLink,
     completeEmailLink,
-    signOut: () =>
-      run(async () => {
-        await authUseCases.signOut();
-        setPendingEmail('');
-        setDemoLink(null);
-      }),
+    signOut,
   };
 }

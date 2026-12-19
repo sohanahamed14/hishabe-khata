@@ -23,7 +23,7 @@ import { AsyncPendingEmailStore } from './src/infrastructure/auth/asyncPendingEm
 import { FirebaseAuthGateway } from './src/infrastructure/auth/firebaseAuthGateway';
 import { isFirebaseConfigured } from './src/infrastructure/auth/firebaseConfig';
 import { LocalDemoAuthGateway } from './src/infrastructure/auth/localDemoAuthGateway';
-import { createEmptySnapshot } from './src/infrastructure/seed';
+import { createEmptySnapshot, createSeedSnapshot } from './src/infrastructure/seed';
 import { copy, type Lang } from './src/presentation/i18n';
 import { AuthScreen } from './src/presentation/screens/AuthScreen';
 import { BuyScreen } from './src/presentation/screens/BuyScreen';
@@ -310,10 +310,12 @@ export default function App() {
             <HomeScreen
               lang={lang}
               activeRole={activeRole}
+              snapshot={snapshot}
               dailySalesTarget={snapshot.shop.dailySalesTarget ?? 0}
               summary={todaySummary}
               sales={snapshot.sales}
               onNavigate={navigateTo}
+              onError={khata.showError}
             />
           )}
           {snapshot && screen === 'sell' && (
@@ -323,6 +325,7 @@ export default function App() {
               products={snapshot.products}
               contacts={snapshot.contacts}
               heldCarts={snapshot.heldCarts ?? []}
+              activeRole={activeRole}
               lastSale={khata.lastSale}
               busy={khata.busy}
               onRecordSale={khata.recordSale}
@@ -341,6 +344,7 @@ export default function App() {
               contacts={snapshot.contacts}
               busy={khata.busy}
               onRecordPurchase={khata.recordPurchase}
+              onRecordBulkPurchase={khata.recordBulkPurchase}
               onVoidPurchase={khata.voidPurchase}
               onError={khata.showError}
             />
@@ -499,6 +503,8 @@ export default function App() {
               onUpdateShop={khata.updateShop}
               onExportBackup={khata.exportBackup}
               onImportBackup={khata.importBackup}
+              canLoadDemo={snapshot.products.length === 0 && snapshot.sales.length === 0}
+              onLoadDemoData={() => khata.importBackup(JSON.stringify(createSeedSnapshot()))}
               onError={khata.showError}
             />
           )}

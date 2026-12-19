@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { CreateEmiInput, UpdateEmiInput } from '../../application/useCases';
 import {
   buildEmiReminderText,
@@ -21,7 +21,7 @@ import {
   SectionHeader,
   SheetModal,
 } from '../components/ui';
-import { openCall, openSms, openWhatsApp, parseNumberInput } from '../contactActions';
+import { confirmAction, openCall, openSms, openWhatsApp, parseNumberInput } from '../contactActions';
 import { copy, type Lang } from '../i18n';
 import { colors, radius } from '../theme';
 
@@ -132,20 +132,14 @@ export function EmiScreen({
   };
 
   const confirmDelete = (plan: EmiPlan) => {
-    Alert.alert(
+    confirmAction(
       'Delete EMI Plan?',
       `Permanently remove ${plan.customerName} — ${plan.itemName} and its EMI cash entries?`,
-      [
-        { text: t.cancel, style: 'cancel' },
-        {
-          text: t.delete,
-          style: 'destructive',
-          onPress: () => {
-            void onDeletePlan(plan.id);
-            setEditingPlan(null);
-          },
-        },
-      ]
+      () => {
+        void onDeletePlan(plan.id);
+        setEditingPlan(null);
+      },
+      { confirmLabel: t.delete, cancelLabel: t.cancel, destructive: true }
     );
   };
 
@@ -161,21 +155,16 @@ export function EmiScreen({
       onError(`Cannot exceed remaining balance (${formatTaka(remaining)}).`);
       return;
     }
-    Alert.alert(
+    confirmAction(
       `Collect ${formatTaka(amount)}?`,
       `Record EMI payment (${collectMethod.toUpperCase()}) for ${plan.customerName} (${plan.itemName}).`,
-      [
-        { text: t.cancel, style: 'cancel' },
-        {
-          text: 'Collect',
-          onPress: async () => {
-            const ok = await onCollectInstallment(plan.id, collectMethod, customAmt);
-            if (ok && typed !== '') {
-              setCustomAmounts((prev) => ({ ...prev, [plan.id]: '' }));
-            }
-          },
-        },
-      ]
+      async () => {
+        const ok = await onCollectInstallment(plan.id, collectMethod, customAmt);
+        if (ok && typed !== '') {
+          setCustomAmounts((prev) => ({ ...prev, [plan.id]: '' }));
+        }
+      },
+      { confirmLabel: 'Collect', cancelLabel: t.cancel }
     );
   };
 

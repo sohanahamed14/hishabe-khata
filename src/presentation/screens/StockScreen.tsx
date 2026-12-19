@@ -1,5 +1,5 @@
 import React, { memo, useCallback, useMemo, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type {
   AddProductInput,
   AdjustStockInput,
@@ -27,7 +27,7 @@ import {
   SectionHeader,
   SheetModal,
 } from '../components/ui';
-import { parseNumberInput, shareText } from '../contactActions';
+import { confirmAction, parseNumberInput, shareText } from '../contactActions';
 import { copy, type Lang } from '../i18n';
 import { colors, radius } from '../theme';
 
@@ -355,27 +355,23 @@ export function StockScreen({
   };
 
   const confirmDelete = (product: Product) => {
-    Alert.alert('Move to Recycle Bin?', `${product.name} will be moved to Recycle Bin (restorable).`, [
-      { text: t.cancel, style: 'cancel' },
-      {
-        text: 'Move to Trash',
-        style: 'destructive',
-        onPress: () => {
-          void onDeleteProduct(product.id);
-          setEditing(null);
-        },
+    confirmAction(
+      'Move to Recycle Bin?',
+      `${product.name} will be moved to Recycle Bin (restorable).`,
+      () => {
+        void onDeleteProduct(product.id);
+        setEditing(null);
       },
-    ]);
+      { confirmLabel: 'Move to Trash', cancelLabel: t.cancel, destructive: true }
+    );
   };
 
   const confirmRestockAll = () => {
-    Alert.alert(
+    confirmAction(
       'Restock All Low Items?',
       `Add suggested stock quantities to ${lowStockReorderCount} low-stock product(s)?`,
-      [
-        { text: t.cancel, style: 'cancel' },
-        { text: 'Restock', onPress: () => void onRestockAllLow() },
-      ]
+      () => onRestockAllLow(),
+      { confirmLabel: 'Restock', cancelLabel: t.cancel }
     );
   };
 

@@ -210,6 +210,7 @@ export interface SaleReturn {
   customerName?: string;
   items: SaleReturnItem[];
   returnSubtotal: number;
+  taxAmount?: number;
   dueReduced: number;
   refundAmount: number;
   paymentMethod: PaymentMethod;
@@ -301,6 +302,22 @@ export interface ExpenseBreakdownItem {
   category: ExpenseCategory;
   amount: number;
   count: number;
+}
+
+export interface DailyTrendPoint {
+  dateKey: string;
+  label: string;
+  sales: number;
+  expenses: number;
+  profit: number;
+}
+
+export interface DeadStockItem {
+  productId: string;
+  productName: string;
+  stock: number;
+  unit: string;
+  tiedUpCapital: number;
 }
 
 export interface DashboardSummary {

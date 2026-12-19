@@ -1,8 +1,9 @@
 import React from 'react';
-import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { formatDate } from '../../domain/calculations';
 import type { TrashItem } from '../../domain/types';
 import { Badge, Button, Card, EmptyState, SectionHeader } from '../components/ui';
+import { confirmAction } from '../contactActions';
 import { copy, type Lang } from '../i18n';
 import { colors } from '../theme';
 
@@ -16,10 +17,12 @@ interface Props {
 export function TrashScreen({ lang = 'en', items, onRestore, onEmptyTrash }: Props) {
   const t = copy[lang];
   const confirmEmpty = () => {
-    Alert.alert(`${t.emptyTrash}?`, 'All deleted items will be permanently removed.', [
-      { text: t.cancel, style: 'cancel' },
-      { text: t.delete, style: 'destructive', onPress: () => void onEmptyTrash() },
-    ]);
+    confirmAction(
+      `${t.emptyTrash}?`,
+      'All deleted items will be permanently removed.',
+      () => onEmptyTrash(),
+      { confirmLabel: t.delete, cancelLabel: t.cancel, destructive: true }
+    );
   };
 
   return (

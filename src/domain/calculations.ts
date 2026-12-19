@@ -3,7 +3,9 @@
 import type {
   CashEntry,
   ContactType,
+  DailyTrendPoint,
   DashboardSummary,
+  DeadStockItem,
   EmiPlan,
   ExpenseBreakdownItem,
   ExpenseCategory,
@@ -303,13 +305,16 @@ export function computeDashboardSummary(
 
   const grossSales = sales.reduce((sum, s) => sum + s.totalAmount, 0);
   const totalReturns = roundMoney(returns.reduce((sum, r) => sum + r.returnSubtotal, 0));
+  const returnsExTax = roundMoney(
+    returns.reduce((sum, r) => sum + (r.returnSubtotal - (r.taxAmount ?? 0)), 0)
+  );
   const returnCogs = returns.reduce(
     (sum, r) => sum + r.items.reduce((inner, i) => inner + i.unitCost * i.quantity, 0),
     0
   );
   const totalSales = roundMoney(Math.max(0, grossSales - totalReturns));
   const netSalesExTax =
-    sales.reduce((sum, s) => sum + (s.totalAmount - (s.taxAmount ?? 0)), 0) - totalReturns;
+    sales.reduce((sum, s) => sum + (s.totalAmount - (s.taxAmount ?? 0)), 0) - returnsExTax;
   const totalCogs =
     sales.reduce(
       (sum, s) => sum + s.items.reduce((inner, i) => inner + i.unitCost * i.quantity, 0),
@@ -462,6 +467,135 @@ export function computeExpenseBreakdown(
     map.set(exp.category, row);
   }
   return [...map.values()].sort((a, b) => b.amount - a.amount);
+}
+
+export function computeDailyTrend(
+  snapshot: KhataSnapshot,
+  days = 7,
+  now: Date = new Date()
+): DailyTrendPoint[] {
+  const count = Math.max(1, Math.min(31, Math.floor(days)));
+  const voidedSaleIds = getVoidedSaleIds(snapshot);
+  const byKey = new Map<
+    string,
+    {
+      label: string;
+      grossSales: number;
+      salesExTax: number;
+      returnsTotal: number;
+      returnsExTax: number;
+      cogs: number;
+      returnCogs: number;
+      expenses: number;
+      stockLoss: number;
+    }
+  >();
+  const keys: string[] = [];
+
+  for (let i = count - 1; i >= 0; i--) {
+    const dt = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+    const key = toLocalDateKey(dt);
+    const label = `${dt.getDate()}/${dt.getMonth() + 1}`;
+    keys.push(key);
+    byKey.set(key, {
+      label,
+      grossSales: 0,
+      salesExTax: 0,
+      returnsTotal: 0,
+      returnsExTax: 0,
+      cogs: 0,
+      returnCogs: 0,
+      expenses: 0,
+      stockLoss: 0,
+    });
+  }
+
+  for (const sale of snapshot.sales) {
+    if (sale.voided) continue;
+    const key = toLocalDateKey(new Date(sale.createdAt));
+    const bucket = byKey.get(key);
+    if (!bucket) continue;
+    bucket.grossSales += sale.totalAmount;
+    bucket.salesExTax += sale.totalAmount - (sale.taxAmount ?? 0);
+    bucket.cogs += sale.items.reduce((s, it) => s + it.unitCost * it.quantity, 0);
+  }
+  for (const ret of snapshot.saleReturns ?? []) {
+    if (voidedSaleIds.has(ret.saleId)) continue;
+    const key = toLocalDateKey(new Date(ret.createdAt));
+    const bucket = byKey.get(key);
+    if (!bucket) continue;
+    bucket.returnsTotal += ret.returnSubtotal;
+    bucket.returnsExTax += ret.returnSubtotal - (ret.taxAmount ?? 0);
+    bucket.returnCogs += ret.items.reduce((s, it) => s + it.unitCost * it.quantity, 0);
+  }
+  for (const exp of snapshot.expenses) {
+    const key = toLocalDateKey(new Date(exp.createdAt));
+    const bucket = byKey.get(key);
+    if (!bucket) continue;
+    bucket.expenses += exp.amount;
+  }
+  for (const log of snapshot.stockLogs ?? []) {
+    if (log.costImpact >= 0) continue;
+    const key = toLocalDateKey(new Date(log.createdAt));
+    const bucket = byKey.get(key);
+    if (!bucket) continue;
+    bucket.stockLoss += Math.abs(log.costImpact);
+  }
+
+  return keys.map((dateKey) => {
+    const b = byKey.get(dateKey)!;
+    const sales = roundMoney(Math.max(0, b.grossSales - b.returnsTotal));
+    const expenses = roundMoney(b.expenses);
+    const gross = b.salesExTax - b.returnsExTax - (b.cogs - b.returnCogs);
+    const profit = roundMoney(gross - b.expenses - b.stockLoss);
+    return { dateKey, label: b.label, sales, expenses, profit };
+  });
+}
+
+export function computeDeadStock(
+  snapshot: KhataSnapshot,
+  days = 30,
+  now: Date = new Date()
+): DeadStockItem[] {
+  const soldIds = new Set<string>();
+  const cutoffMs = now.getTime() - Math.max(1, days) * DAY_MS;
+  for (const sale of snapshot.sales) {
+    if (sale.voided) continue;
+    const t = new Date(sale.createdAt).getTime();
+    if (Number.isNaN(t) || t < cutoffMs) continue;
+    for (const item of sale.items) {
+      soldIds.add(item.productId);
+    }
+  }
+  const dead: DeadStockItem[] = [];
+  for (const p of snapshot.products) {
+    if (p.stock <= 0 || soldIds.has(p.id)) continue;
+    dead.push({
+      productId: p.id,
+      productName: p.name,
+      stock: p.stock,
+      unit: p.unit ?? 'pcs',
+      tiedUpCapital: roundMoney(p.stock * p.costPrice),
+    });
+  }
+  return dead.sort((a, b) => b.tiedUpCapital - a.tiedUpCapital);
+}
+
+export function computeOverdueDuesSummary(
+  snapshot: KhataSnapshot,
+  minDays = 7,
+  now: Date = new Date()
+): { count: number; totalAmount: number } {
+  let count = 0;
+  let totalAmount = 0;
+  for (const due of snapshot.dues) {
+    if (due.type !== 'customer') continue;
+    if (getDaysSince(due.updatedAt, now) >= minDays) {
+      count += 1;
+      totalAmount += due.amount;
+    }
+  }
+  return { count, totalAmount: roundMoney(totalAmount) };
 }
 
 export function describeSale(sale: Sale): string {

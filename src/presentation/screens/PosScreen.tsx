@@ -2,7 +2,15 @@ import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { HoldCartInput, QuickSaleInput, RecordSaleInput } from '../../application/useCases';
 import { buildReceiptText, formatDate, formatTaka, roundMoney, roundQty } from '../../domain/calculations';
-import type { Contact, HeldCart, PaymentMethod, Product, Sale, ShopProfile } from '../../domain/types';
+import type {
+  Contact,
+  HeldCart,
+  PaymentMethod,
+  Product,
+  Sale,
+  ShopProfile,
+  StaffRole,
+} from '../../domain/types';
 import { ContactPicker } from '../components/ContactPicker';
 import { MethodChips } from '../components/MethodChips';
 import {
@@ -26,6 +34,7 @@ interface Props {
   products: Product[];
   contacts: Contact[];
   heldCarts: HeldCart[];
+  activeRole?: StaffRole;
   lastSale: Sale | null;
   busy?: boolean;
   onRecordSale: (input: RecordSaleInput) => Promise<boolean>;
@@ -39,6 +48,7 @@ interface Props {
 interface CartLine {
   productId: string;
   qty: number;
+  customPrice?: number;
 }
 
 type PosMode = 'catalog' | 'quick';
@@ -109,6 +119,7 @@ export function PosScreen({
   products,
   contacts,
   heldCarts,
+  activeRole = 'owner',
   lastSale,
   busy = false,
   onRecordSale,
@@ -119,6 +130,7 @@ export function PosScreen({
   onError,
 }: Props) {
   const t = copy[lang];
+  const isSalesOnly = activeRole === 'sales';
   const [posMode, setPosMode] = useState<PosMode>('catalog');
   const [query, setQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('All');
@@ -130,6 +142,11 @@ export function PosScreen({
   const [method, setMethod] = useState<PaymentMethod>('cash');
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
+
+  // Cart line edit (bargain price / exact qty) modal
+  const [editingLineId, setEditingLineId] = useState<string | null>(null);
+  const [editLineQty, setEditLineQty] = useState('');
+  const [editLinePrice, setEditLinePrice] = useState('');
 
   // Quick Tally state
   const [quickAmount, setQuickAmount] = useState('');
@@ -199,26 +216,35 @@ export function PosScreen({
 
   const visibleProducts = filteredProducts.slice(0, limit);
 
-  const exactBarcodeMatch = useMemo(
+  const exactBarcodeProduct = useMemo(
     () =>
       needle
         ? products.find(
-            (p) =>
-              p.stock > 0 &&
-              (p.barcode?.toLowerCase() === needle || p.sku.toLowerCase() === needle)
+            (p) => p.barcode?.toLowerCase() === needle || p.sku.toLowerCase() === needle
           )
         : undefined,
     [products, needle]
   );
+  const exactBarcodeMatch =
+    exactBarcodeProduct && exactBarcodeProduct.stock > 0 ? exactBarcodeProduct : undefined;
+  const exactBarcodeOutOfStock =
+    exactBarcodeProduct && exactBarcodeProduct.stock <= 0 ? exactBarcodeProduct : undefined;
 
   const subtotal = roundMoney(
-    cart.reduce((sum, l) => sum + (productById.get(l.productId)?.sellPrice ?? 0) * l.qty, 0)
+    cart.reduce((sum, l) => {
+      const unitPrice = l.customPrice ?? productById.get(l.productId)?.sellPrice ?? 0;
+      return sum + unitPrice * l.qty;
+    }, 0)
+  );
+  const cartCost = roundMoney(
+    cart.reduce((sum, l) => sum + (productById.get(l.productId)?.costPrice ?? 0) * l.qty, 0)
   );
   const rawDiscount = discount.trim() === '' ? 0 : parseNumberInput(discount);
   const discountValue = Number.isFinite(rawDiscount)
     ? roundMoney(Math.min(subtotal, Math.max(0, rawDiscount)))
     : 0;
   const afterDiscount = roundMoney(subtotal - discountValue);
+  const estProfit = roundMoney(afterDiscount - cartCost);
   const rawTax = taxRate.trim() === '' ? 0 : parseNumberInput(taxRate);
   const taxPct = Number.isFinite(rawTax) ? Math.max(0, Math.min(100, rawTax)) : 0;
   const taxAmt = roundMoney((afterDiscount * taxPct) / 100);
@@ -272,6 +298,48 @@ export function PosScreen({
     );
   };
 
+  const openLineEdit = (line: CartLine, product: Product) => {
+    setEditingLineId(line.productId);
+    setEditLineQty(String(line.qty));
+    setEditLinePrice(String(line.customPrice ?? product.sellPrice));
+  };
+
+  const saveLineEdit = () => {
+    if (!editingLineId) return;
+    const product = productById.get(editingLineId);
+    if (!product) {
+      setEditingLineId(null);
+      return;
+    }
+    const parsedQty = parseNumberInput(editLineQty);
+    const parsedPrice = parseNumberInput(editLinePrice);
+    if (!Number.isFinite(parsedQty) || parsedQty <= 0) {
+      onError('Enter a valid quantity greater than zero.');
+      return;
+    }
+    if (roundQty(parsedQty) > product.stock) {
+      onError(`Only ${product.stock} ${product.unit ?? 'pcs'} left in stock.`);
+      return;
+    }
+    if (!Number.isFinite(parsedPrice) || parsedPrice <= 0) {
+      onError('Enter a valid selling price greater than zero.');
+      return;
+    }
+    const cleanPrice = roundMoney(parsedPrice);
+    setCart((prev) =>
+      prev.map((l) =>
+        l.productId === editingLineId
+          ? {
+              ...l,
+              qty: roundQty(parsedQty),
+              customPrice: cleanPrice !== product.sellPrice ? cleanPrice : undefined,
+            }
+          : l
+      )
+    );
+    setEditingLineId(null);
+  };
+
   const handleConfirm = async () => {
     if (discount.trim() !== '' && (!Number.isFinite(rawDiscount) || rawDiscount < 0)) {
       onError('Enter a valid non-negative discount.');
@@ -290,7 +358,11 @@ export function PosScreen({
       return;
     }
     const ok = await onRecordSale({
-      items: cart.map((l) => ({ productId: l.productId, quantity: l.qty })),
+      items: cart.map((l) => ({
+        productId: l.productId,
+        quantity: l.qty,
+        unitPrice: l.customPrice,
+      })),
       discount: discountValue,
       taxPercent: taxPct,
       paidAmount: paidValue,
@@ -514,6 +586,12 @@ export function PosScreen({
               }}
             />
           )}
+          {exactBarcodeOutOfStock && (
+            <Badge
+              label={`Out of stock: ${exactBarcodeOutOfStock.name} (${exactBarcodeOutOfStock.barcode ?? exactBarcodeOutOfStock.sku})`}
+              tone="danger"
+            />
+          )}
 
           {categories.length > 2 && (
             <ScrollView
@@ -600,18 +678,23 @@ export function PosScreen({
                 const product = productById.get(line.productId);
                 if (!product) return null;
                 const step = stepForUnit(product.unit);
+                const unitPrice = line.customPrice ?? product.sellPrice;
+                const bargained = line.customPrice !== undefined && line.customPrice !== product.sellPrice;
                 return (
                   <View key={line.productId} style={styles.cartRow}>
-                    <View style={styles.flex}>
-                      <Text style={styles.productName} numberOfLines={1}>
-                        {product.name}
-                      </Text>
+                    <Pressable style={styles.flex} onPress={() => openLineEdit(line, product)}>
+                      <View style={styles.nameRow}>
+                        <Text style={styles.productName} numberOfLines={1}>
+                          {product.name}
+                        </Text>
+                        {bargained && <Badge label="Edited" tone="warning" />}
+                      </View>
                       <Text style={styles.productMeta}>
-                        {formatTaka(product.sellPrice)} × {line.qty}
+                        {formatTaka(unitPrice)} × {line.qty}
                         {product.unit ? ` ${product.unit}` : ''} ={' '}
-                        {formatTaka(roundMoney(product.sellPrice * line.qty))}
+                        {formatTaka(roundMoney(unitPrice * line.qty))} • Tap to edit
                       </Text>
-                    </View>
+                    </Pressable>
                     <View style={styles.stepper}>
                       <Pressable
                         style={styles.stepBtn}
@@ -619,7 +702,9 @@ export function PosScreen({
                       >
                         <Text style={styles.stepBtnText}>−</Text>
                       </Pressable>
-                      <Text style={styles.qtyVal}>{line.qty}</Text>
+                      <Pressable onPress={() => openLineEdit(line, product)}>
+                        <Text style={styles.qtyVal}>{line.qty}</Text>
+                      </Pressable>
                       <Pressable
                         style={styles.stepBtn}
                         onPress={() => changeQty(line.productId, step)}
@@ -710,6 +795,12 @@ export function PosScreen({
                 {taxAmt > 0 && (
                   <TotalLine label={`VAT/Tax (${taxPct}%)`} value={`+${formatTaka(taxAmt)}`} />
                 )}
+                {!isSalesOnly && (
+                  <TotalLine
+                    label={t.estProfit}
+                    value={formatTaka(estProfit)}
+                  />
+                )}
                 <TotalLine label="Total Bill" value={formatTaka(total)} strong />
               </View>
 
@@ -748,6 +839,66 @@ export function PosScreen({
           )}
         </>
       )}
+
+      <SheetModal
+        visible={editingLineId !== null}
+        title={t.editCartLine}
+        onClose={() => setEditingLineId(null)}
+      >
+        {(() => {
+          const prod = editingLineId ? productById.get(editingLineId) : undefined;
+          if (!prod) return null;
+          const isFrac = stepForUnit(prod.unit) < 1;
+          const presets = isFrac ? [0.25, 0.5, 1, 2, 5] : [1, 2, 5, 10, 12];
+          const parsedP = parseNumberInput(editLinePrice);
+          const belowCost = !isSalesOnly && Number.isFinite(parsedP) && parsedP < prod.costPrice;
+          return (
+            <>
+              <Text style={styles.cardTitle}>
+                {prod.name} (Stock: {prod.stock} {prod.unit ?? 'pcs'})
+              </Text>
+              <View style={styles.tenderRow}>
+                {presets
+                  .filter((q) => q <= prod.stock)
+                  .map((q) => (
+                    <Pressable
+                      key={q}
+                      style={styles.tenderChip}
+                      onPress={() => setEditLineQty(String(q))}
+                    >
+                      <Text style={styles.tenderText}>
+                        {q} {prod.unit ?? 'pcs'}
+                      </Text>
+                    </Pressable>
+                  ))}
+              </View>
+              <View style={styles.row}>
+                <Input
+                  style={styles.flex}
+                  placeholder={`Qty (${prod.unit ?? 'pcs'})`}
+                  keyboardType="numeric"
+                  value={editLineQty}
+                  onChangeText={setEditLineQty}
+                />
+                <Input
+                  style={styles.flex}
+                  placeholder={`Unit Price (৳${prod.sellPrice})`}
+                  keyboardType="numeric"
+                  value={editLinePrice}
+                  onChangeText={setEditLinePrice}
+                />
+              </View>
+              {belowCost && (
+                <Badge
+                  label={`Below cost price (${formatTaka(prod.costPrice)})`}
+                  tone="danger"
+                />
+              )}
+              <Button label={t.save} onPress={saveLineEdit} />
+            </>
+          );
+        })()}
+      </SheetModal>
 
       <SheetModal
         visible={Boolean(lastSale)}

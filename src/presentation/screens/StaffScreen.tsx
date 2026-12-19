@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { AddStaffInput, UpdateStaffInput } from '../../application/useCases';
 import { formatTaka, toLocalDateKey } from '../../domain/calculations';
 import type { Expense, PaymentMethod, StaffMember, StaffRole } from '../../domain/types';
@@ -14,7 +14,7 @@ import {
   SegmentedControl,
   SheetModal,
 } from '../components/ui';
-import { parseNumberInput } from '../contactActions';
+import { confirmAction, parseNumberInput } from '../contactActions';
 import { copy, type Lang } from '../i18n';
 import { colors, radius } from '../theme';
 
@@ -145,31 +145,31 @@ export function StaffScreen({
   };
 
   const confirmDelete = (member: StaffMember) => {
-    Alert.alert('Remove Staff Member?', `Remove ${member.name} from the team list?`, [
-      { text: t.cancel, style: 'cancel' },
-      {
-        text: 'Remove',
-        style: 'destructive',
-        onPress: () => {
-          void onDeleteStaff(member.id);
-          setEditingMember(null);
-        },
+    confirmAction(
+      'Remove Staff Member?',
+      `Remove ${member.name} from the team list?`,
+      () => {
+        void onDeleteStaff(member.id);
+        setEditingMember(null);
       },
-    ]);
+      { confirmLabel: 'Remove', cancelLabel: t.cancel, destructive: true }
+    );
   };
 
   const confirmPaySalary = (member: StaffMember, alreadyPaid: boolean) => {
     const warning = alreadyPaid
       ? `Salary for ${member.name} appears to be PAID already this month (${currentMonth}). Pay again anyway?`
       : `Record ${formatTaka(member.monthlySalary)} (${salaryMethod.toUpperCase()}) salary payment for ${member.name} in Expense Book?`;
-    Alert.alert(alreadyPaid ? 'Already Paid This Month' : 'Pay Monthly Salary?', warning, [
-      { text: t.cancel, style: 'cancel' },
+    confirmAction(
+      alreadyPaid ? 'Already Paid This Month' : 'Pay Monthly Salary?',
+      warning,
+      () => onPaySalary(member.id, salaryMethod),
       {
-        text: alreadyPaid ? 'Pay Again' : 'Pay Salary',
-        style: alreadyPaid ? 'destructive' : 'default',
-        onPress: () => void onPaySalary(member.id, salaryMethod),
-      },
-    ]);
+        confirmLabel: alreadyPaid ? 'Pay Again' : 'Pay Salary',
+        cancelLabel: t.cancel,
+        destructive: alreadyPaid,
+      }
+    );
   };
 
   return (

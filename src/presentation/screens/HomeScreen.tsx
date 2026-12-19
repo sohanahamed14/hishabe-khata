@@ -1,8 +1,16 @@
 import React, { useMemo } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { describeSale, formatDate, formatTaka } from '../../domain/calculations';
-import type { DashboardSummary, Sale, StaffRole } from '../../domain/types';
+import {
+  buildDayEndTallyText,
+  computeOverdueDuesSummary,
+  describeSale,
+  formatDate,
+  formatTaka,
+  getSaleReturnedTotal,
+} from '../../domain/calculations';
+import type { DashboardSummary, KhataSnapshot, Sale, StaffRole } from '../../domain/types';
 import { Badge, EmptyState, SectionHeader } from '../components/ui';
+import { shareText } from '../contactActions';
 import { copy, type Lang } from '../i18n';
 import { colors, radius, shadows } from '../theme';
 
@@ -27,24 +35,29 @@ export type ScreenKey =
 interface Props {
   lang: Lang;
   activeRole: StaffRole;
+  snapshot: KhataSnapshot;
   dailySalesTarget: number;
   summary: DashboardSummary;
   sales: Sale[];
   onNavigate: (screen: ScreenKey) => void;
+  onError: (msg: string) => void;
 }
 
 export function HomeScreen({
   lang,
   activeRole,
+  snapshot,
   dailySalesTarget,
   summary,
   sales,
   onNavigate,
+  onError,
 }: Props) {
   const t = copy[lang];
   const isSalesOnly = activeRole === 'sales';
   const targetPct =
     dailySalesTarget > 0 ? Math.min(100, Math.round((summary.totalSales / dailySalesTarget) * 100)) : 0;
+  const overdue = useMemo(() => computeOverdueDuesSummary(snapshot, 7), [snapshot]);
 
   const menuItems = useMemo(() => {
     const all: {
@@ -171,6 +184,15 @@ export function HomeScreen({
             <Text style={styles.bannerArrow}>→</Text>
           </Pressable>
 
+          {overdue.count > 0 && (
+            <Pressable style={styles.alertBanner} onPress={() => onNavigate('due')}>
+              <Text style={styles.alertText} numberOfLines={1}>
+                ! {overdue.count} ({formatTaka(overdue.totalAmount)}) {t.overdueAlert}
+              </Text>
+              <Text style={styles.alertArrow}>→</Text>
+            </Pressable>
+          )}
+
           {summary.lowStockCount > 0 && (
             <Pressable style={styles.alertBanner} onPress={() => onNavigate('stock')}>
               <Text style={styles.alertText} numberOfLines={1}>
@@ -216,12 +238,20 @@ export function HomeScreen({
             <Text style={styles.primaryCtaText}>+ {t.sell} (POS)</Text>
           </Pressable>
           {!isSalesOnly && (
-            <Pressable
-              style={({ pressed }) => [styles.secondaryCta, pressed && styles.tilePressed]}
-              onPress={() => onNavigate('buy')}
-            >
-              <Text style={styles.secondaryCtaText}>+ {t.buy}</Text>
-            </Pressable>
+            <>
+              <Pressable
+                style={({ pressed }) => [styles.secondaryCta, pressed && styles.tilePressed]}
+                onPress={() => onNavigate('buy')}
+              >
+                <Text style={styles.secondaryCtaText}>+ {t.buy}</Text>
+              </Pressable>
+              <Pressable
+                style={({ pressed }) => [styles.tallyCta, pressed && styles.tilePressed]}
+                onPress={() => void shareText(buildDayEndTallyText(snapshot, lang), onError)}
+              >
+                <Text style={styles.tallyCtaText}>{lang === 'en' ? 'Tally' : 'হিসাব'}</Text>
+              </Pressable>
+            </>
           )}
         </View>
 
@@ -242,28 +272,38 @@ export function HomeScreen({
           <EmptyState icon="৳" title={t.noSalesYet} subtitle={t.noSalesSub} />
         ) : (
           <View style={styles.feedCard}>
-            {recent.map((sale, idx) => (
-              <View
-                key={sale.id}
-                style={[styles.saleRow, idx < recent.length - 1 && styles.saleRowBorder]}
-              >
-                <View style={styles.saleInfo}>
-                  <Text style={styles.saleName} numberOfLines={1}>
-                    {describeSale(sale)}
-                  </Text>
-                  <Text style={styles.saleMeta} numberOfLines={1}>
-                    {formatDate(sale.createdAt)} • {sale.paymentMethod.toUpperCase()}
-                    {sale.customerName ? ` • ${sale.customerName}` : ''}
-                  </Text>
-                </View>
-                <View style={styles.saleRight}>
-                  <Text style={styles.saleAmount}>{formatTaka(sale.totalAmount)}</Text>
-                  {sale.dueAmount > 0 && (
-                    <Text style={styles.saleDue}>Due {formatTaka(sale.dueAmount)}</Text>
-                  )}
-                </View>
-              </View>
-            ))}
+            {recent.map((sale, idx) => {
+              const returnedAmt = getSaleReturnedTotal(snapshot.saleReturns, sale.id);
+              return (
+                <Pressable
+                  key={sale.id}
+                  style={({ pressed }) => [
+                    styles.saleRow,
+                    idx < recent.length - 1 && styles.saleRowBorder,
+                    pressed && styles.tilePressed,
+                  ]}
+                  onPress={() => onNavigate('history')}
+                >
+                  <View style={styles.saleInfo}>
+                    <Text style={styles.saleName} numberOfLines={1}>
+                      {describeSale(sale)}
+                    </Text>
+                    <Text style={styles.saleMeta} numberOfLines={1}>
+                      {formatDate(sale.createdAt)} • {sale.paymentMethod.toUpperCase()}
+                      {sale.customerName ? ` • ${sale.customerName}` : ''}
+                    </Text>
+                  </View>
+                  <View style={styles.saleRight}>
+                    <Text style={styles.saleAmount}>{formatTaka(sale.totalAmount)}</Text>
+                    {returnedAmt > 0 ? (
+                      <Text style={styles.saleRet}>Ret -{formatTaka(returnedAmt)}</Text>
+                    ) : sale.dueAmount > 0 ? (
+                      <Text style={styles.saleDue}>Due {formatTaka(sale.dueAmount)}</Text>
+                    ) : null}
+                  </View>
+                </Pressable>
+              );
+            })}
           </View>
         )}
       </View>
@@ -437,6 +477,18 @@ const styles = StyleSheet.create({
     ...shadows.sm,
   },
   secondaryCtaText: { color: colors.brandYellow, fontWeight: '900', fontSize: 14 },
+  tallyCta: {
+    paddingHorizontal: 14,
+    backgroundColor: colors.surface,
+    paddingVertical: 13,
+    borderRadius: radius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    ...shadows.sm,
+  },
+  tallyCtaText: { color: colors.ink, fontWeight: '900', fontSize: 13 },
   viewAllText: { fontSize: 12, fontWeight: '800', color: colors.blue },
   feedCard: {
     backgroundColor: colors.surface,
@@ -461,4 +513,5 @@ const styles = StyleSheet.create({
   saleRight: { alignItems: 'flex-end' },
   saleAmount: { fontSize: 14, fontWeight: '900', color: colors.success },
   saleDue: { fontSize: 10, fontWeight: '800', color: colors.danger, marginTop: 1 },
+  saleRet: { fontSize: 10, fontWeight: '800', color: colors.purple, marginTop: 1 },
 });

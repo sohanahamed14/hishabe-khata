@@ -8,12 +8,15 @@ import {
   buildReportText,
   buildSalesCsv,
   buildStockCsv,
+  computeDailyTrend,
   computeDashboardSummary,
+  computeDeadStock,
   computeExpenseBreakdown,
   computePaymentBreakdown,
   formatDate,
   formatTaka,
   inPeriod,
+  roundMoney,
   topProducts,
 } from '../../domain/calculations';
 import type { KhataSnapshot, Period } from '../../domain/types';
@@ -41,6 +44,7 @@ interface Props {
 export function ReportScreen({ lang, snapshot, onError }: Props) {
   const t = copy[lang];
   const [period, setPeriod] = useState<Period>('today');
+  const [trendMetric, setTrendMetric] = useState<'sales' | 'profit'>('sales');
   const [cashLimit, setCashLimit] = useState(CASH_PAGE_SIZE);
 
   const periods: { key: Period; label: string }[] = [
@@ -50,13 +54,15 @@ export function ReportScreen({ lang, snapshot, onError }: Props) {
     { key: 'all', label: t.allTime },
   ];
 
-  const { summary, top, cashBook, paymentSplit, expenseSplit } = useMemo(
+  const { summary, top, cashBook, paymentSplit, expenseSplit, trend, deadStock } = useMemo(
     () => ({
       summary: computeDashboardSummary(snapshot, period),
       top: topProducts(snapshot, period),
       cashBook: buildCashBook(snapshot).filter((entry) => inPeriod(entry.createdAt, period)),
       paymentSplit: computePaymentBreakdown(snapshot, period),
       expenseSplit: computeExpenseBreakdown(snapshot, period),
+      trend: computeDailyTrend(snapshot, 7),
+      deadStock: computeDeadStock(snapshot, 30),
     }),
     [snapshot, period]
   );
@@ -65,6 +71,11 @@ export function ReportScreen({ lang, snapshot, onError }: Props) {
   const maxVal = Math.max(summary.totalSales, summary.totalPurchases, summary.totalExpenses, 1);
   const maxPayVal = Math.max(...paymentSplit.map((p) => Math.max(0, p.amount)), 1);
   const maxExpVal = Math.max(...expenseSplit.map((e) => e.amount), 1);
+  const maxTrendVal = Math.max(
+    ...trend.map((pt) => Math.abs(trendMetric === 'sales' ? pt.sales : pt.profit)),
+    1
+  );
+  const deadStockCapital = roundMoney(deadStock.reduce((s, d) => s + d.tiedUpCapital, 0));
   const marginPct =
     summary.totalSales > 0 ? Math.round((summary.netProfit / summary.totalSales) * 100) : 0;
 
@@ -159,6 +170,46 @@ export function ReportScreen({ lang, snapshot, onError }: Props) {
       </Card>
 
       <Card>
+        <View style={styles.trendHeader}>
+          <Text style={styles.cardTitle}>{t.trendTitle}</Text>
+          <View style={styles.trendToggleWrap}>
+            <SegmentedControl<'sales' | 'profit'>
+              value={trendMetric}
+              onChange={setTrendMetric}
+              options={[
+                { key: 'sales', label: t.sell },
+                { key: 'profit', label: lang === 'en' ? 'Profit' : 'লাভ' },
+              ]}
+            />
+          </View>
+        </View>
+        <View style={styles.trendChart}>
+          {trend.map((pt) => {
+            const val = trendMetric === 'sales' ? pt.sales : pt.profit;
+            const pct = val === 0 ? 4 : Math.max(8, Math.round((Math.abs(val) / maxTrendVal) * 100));
+            const barColor =
+              val < 0 ? colors.danger : trendMetric === 'sales' ? colors.ink : colors.success;
+            return (
+              <View key={pt.dateKey} style={styles.trendCol}>
+                <Text style={styles.trendVal} numberOfLines={1}>
+                  {val === 0 ? '0' : val >= 1000 ? `${(val / 1000).toFixed(1)}k` : String(Math.round(val))}
+                </Text>
+                <View style={styles.trendBarTrack}>
+                  <View
+                    style={[
+                      styles.trendBarFill,
+                      { height: `${pct}%`, backgroundColor: barColor },
+                    ]}
+                  />
+                </View>
+                <Text style={styles.trendDate}>{pt.label}</Text>
+              </View>
+            );
+          })}
+        </View>
+      </Card>
+
+      <Card>
         <Text style={styles.cardTitle}>Sales vs Purchases vs Expenses</Text>
         <BarRow label="Sales" amount={summary.totalSales} ratio={summary.totalSales / maxVal} color={colors.success} />
         <BarRow label="Purchases" amount={summary.totalPurchases} ratio={summary.totalPurchases / maxVal} color={colors.blue} />
@@ -220,6 +271,24 @@ export function ReportScreen({ lang, snapshot, onError }: Props) {
           ))
         )}
       </Card>
+
+      {deadStock.length > 0 && (
+        <Card>
+          <View style={styles.trendHeader}>
+            <Text style={styles.cardTitle}>
+              {t.deadStockTitle} ({deadStock.length})
+            </Text>
+            <Badge label={formatTaka(deadStockCapital)} tone="warning" />
+          </View>
+          {deadStock.slice(0, 5).map((item) => (
+            <StatLine
+              key={item.productId}
+              label={`${item.productName} (${item.stock} ${item.unit})`}
+              value={formatTaka(item.tiedUpCapital)}
+            />
+          ))}
+        </Card>
+      )}
 
       <Card>
         <Text style={styles.cardTitle}>Balance & Wallets (right now)</Text>
@@ -352,4 +421,19 @@ const styles = StyleSheet.create({
   statDate: { fontSize: 11, color: colors.muted },
   statVal: { fontSize: 13, color: colors.ink, fontWeight: '800' },
   boldText: { fontWeight: '900', color: colors.ink },
+  trendHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
+  trendToggleWrap: { width: 146 },
+  trendChart: { flexDirection: 'row', alignItems: 'flex-end', gap: 6, paddingTop: 6 },
+  trendCol: { flex: 1, alignItems: 'center', gap: 4 },
+  trendVal: { fontSize: 10, fontWeight: '700', color: colors.muted },
+  trendBarTrack: {
+    width: '100%',
+    height: 76,
+    backgroundColor: colors.bg,
+    borderRadius: 6,
+    justifyContent: 'flex-end',
+    overflow: 'hidden',
+  },
+  trendBarFill: { width: '100%', borderRadius: 6 },
+  trendDate: { fontSize: 10, fontWeight: '700', color: colors.inkMuted },
 });
