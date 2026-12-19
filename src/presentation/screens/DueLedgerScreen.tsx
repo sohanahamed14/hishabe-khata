@@ -1,5 +1,5 @@
 import React, { memo, useCallback, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
 import type { AddManualDueInput, CollectDueInput } from '../../application/useCases';
 import {
   buildDueReminderText,
@@ -28,7 +28,7 @@ import {
 } from '../components/ui';
 import { confirmAction, openCall, openSms, openWhatsApp, parseNumberInput, shareText } from '../contactActions';
 import { copy, type Lang } from '../i18n';
-import { colors, radius } from '../theme';
+import { radius, tabularNums, useThemedStyles, type Palette } from '../theme';
 
 const PAGE_SIZE = 25;
 type DueSort = 'highest' | 'oldest' | 'recent';
@@ -45,11 +45,40 @@ interface Props {
   onError: (message: string) => void;
 }
 
+const createStyles = (c: Palette) => ({
+  container: { padding: 14, gap: 10, paddingBottom: 108 },
+  flex: { flex: 1 },
+  cardTitle: { fontSize: 13, fontWeight: '800' as const, color: c.ink },
+  walletBar: { padding: 11, gap: 6 },
+  walletLabel: { fontSize: 11, fontWeight: '700' as const, color: c.muted },
+  topRow: { flexDirection: 'row' as const, justifyContent: 'space-between' as const, alignItems: 'center' as const, gap: 8 },
+  nameRow: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6, flexWrap: 'wrap' as const },
+  name: { fontSize: 15, fontWeight: '800' as const, color: c.ink, flexShrink: 1 },
+  phone: { fontSize: 12, color: c.muted, marginTop: 2 },
+  amount: { fontSize: 18, fontWeight: '900' as const, color: c.danger, ...tabularNums },
+  actions: { flexDirection: 'row' as const, gap: 8, alignItems: 'center' as const },
+  settleBtn: { minWidth: 84, paddingVertical: 10 },
+  ledgerBtn: { flex: 1, paddingVertical: 9, borderRadius: radius.sm, backgroundColor: c.surfaceAlt, borderWidth: 1, borderColor: c.borderStrong, alignItems: 'center' as const },
+  ledgerBtnText: { color: c.ink, fontWeight: '800' as const, fontSize: 12 },
+  callBtn: { flex: 1, paddingVertical: 9, borderRadius: radius.sm, backgroundColor: c.successSoft, alignItems: 'center' as const },
+  callText: { color: c.success, fontWeight: '800' as const, fontSize: 12 },
+  remindBtn: { flex: 1, paddingVertical: 9, borderRadius: radius.sm, backgroundColor: c.blueSoft, alignItems: 'center' as const },
+  remindText: { color: c.blue, fontWeight: '800' as const, fontSize: 12 },
+  waBtn: { flex: 1.4, paddingVertical: 9, borderRadius: radius.sm, backgroundColor: c.successSoft, borderWidth: 1, borderColor: c.success, alignItems: 'center' as const },
+  waText: { color: c.success, fontWeight: '900' as const, fontSize: 12 },
+  ledgerSummary: { flexDirection: 'row' as const, justifyContent: 'space-between' as const, alignItems: 'center' as const, paddingBottom: 8, borderBottomWidth: 1, borderBottomColor: c.border },
+  ledgerRow: { flexDirection: 'row' as const, justifyContent: 'space-between' as const, alignItems: 'center' as const, gap: 8, paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: c.border },
+  ledgerLabel: { fontSize: 12, fontWeight: '700' as const, color: c.ink },
+  ledgerAmt: { fontSize: 12, fontWeight: '800' as const, color: c.ink, ...tabularNums },
+});
+
 const DueCardRow = memo(function DueCardRow({
   due,
+  creditLimit,
   filter,
   amountText,
   ledgerLabel,
+  overLimitLabel,
   busy,
   onAmountChange,
   onSubmit,
@@ -59,9 +88,11 @@ const DueCardRow = memo(function DueCardRow({
   onWhatsApp,
 }: {
   due: Due;
+  creditLimit?: number;
   filter: ContactType;
   amountText: string;
   ledgerLabel: string;
+  overLimitLabel: string;
   busy: boolean;
   onAmountChange: (dueId: string, text: string) => void;
   onSubmit: (due: Due) => void;
@@ -70,9 +101,11 @@ const DueCardRow = memo(function DueCardRow({
   onSms: (due: Due) => void;
   onWhatsApp: (due: Due) => void;
 }) {
+  const styles = useThemedStyles(createStyles);
   const days = getDaysSince(due.updatedAt);
   const ageTone = days >= 30 ? 'danger' : days >= 7 ? 'warning' : 'neutral';
   const ageLabel = days === 0 ? 'Today' : `${days}d`;
+  const overLimit = Boolean(filter === 'customer' && creditLimit && due.amount > creditLimit);
 
   return (
     <Card>
@@ -83,9 +116,11 @@ const DueCardRow = memo(function DueCardRow({
               {due.partyName}
             </Text>
             <Badge label={ageLabel} tone={ageTone} />
+            {overLimit && <Badge label={overLimitLabel} tone="danger" />}
           </View>
           <Text style={styles.phone} numberOfLines={1}>
             {due.phone || 'No phone'} • {formatDate(due.updatedAt)}
+            {creditLimit ? ` • Limit ${formatTaka(creditLimit)}` : ''}
           </Text>
         </View>
         <Text style={styles.amount}>{formatTaka(due.amount)}</Text>
@@ -143,6 +178,7 @@ export function DueLedgerScreen({
   onError,
 }: Props) {
   const t = copy[lang];
+  const styles = useThemedStyles(createStyles);
   const [filter, setFilter] = useState<ContactType>('customer');
   const [sortBy, setSortBy] = useState<DueSort>('highest');
   const [query, setQuery] = useState('');
@@ -156,6 +192,16 @@ export function DueLedgerScreen({
   const [partyPhone, setPartyPhone] = useState('');
   const [dueAmt, setDueAmt] = useState('');
   const [dueNote, setDueNote] = useState('');
+
+  const limitMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const ct of contacts) {
+      if (ct.type === 'customer' && ct.creditLimit && ct.creditLimit > 0) {
+        map.set(ct.name.trim().toLowerCase(), ct.creditLimit);
+      }
+    }
+    return map;
+  }, [contacts]);
 
   const { ofType, filtered, total, overdueCount } = useMemo(() => {
     const byType = dues.filter((d) => d.type === filter);
@@ -297,9 +343,9 @@ export function DueLedgerScreen({
             value={partyName}
             placeholder={filter === 'customer' ? 'Customer Name' : 'Supplier Name'}
             onChangeText={setPartyName}
-            onSelect={(c) => {
-              setPartyName(c.name);
-              setPartyPhone(c.phone);
+            onSelect={(ct) => {
+              setPartyName(ct.name);
+              setPartyPhone(ct.phone);
             }}
           />
           <View style={styles.actions}>
@@ -380,9 +426,11 @@ export function DueLedgerScreen({
           <DueCardRow
             key={due.id}
             due={due}
+            creditLimit={limitMap.get(due.partyName.trim().toLowerCase())}
             filter={filter}
             amountText={amounts[due.id] ?? ''}
             ledgerLabel={t.ledger}
+            overLimitLabel={t.overLimit}
             busy={busy}
             onAmountChange={handleAmountChange}
             onSubmit={submit}
@@ -397,7 +445,7 @@ export function DueLedgerScreen({
       <LoadMoreButton
         shown={shown.length}
         total={filtered.length}
-        onPress={() => setVisibleCount((c) => c + PAGE_SIZE)}
+        onPress={() => setVisibleCount((prev) => prev + PAGE_SIZE)}
       />
 
       <SheetModal
@@ -455,30 +503,3 @@ export function DueLedgerScreen({
     </ScrollView>
   );
 }
-
-const styles = StyleSheet.create({
-  container: { padding: 14, gap: 10, paddingBottom: 24 },
-  flex: { flex: 1 },
-  cardTitle: { fontSize: 13, fontWeight: '800', color: colors.ink },
-  walletBar: { padding: 11, gap: 6 },
-  walletLabel: { fontSize: 11, fontWeight: '700', color: colors.muted },
-  topRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
-  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  name: { fontSize: 15, fontWeight: '800', color: colors.ink, flexShrink: 1 },
-  phone: { fontSize: 12, color: colors.muted, marginTop: 2 },
-  amount: { fontSize: 18, fontWeight: '900', color: colors.danger },
-  actions: { flexDirection: 'row', gap: 8, alignItems: 'center' },
-  settleBtn: { minWidth: 84, paddingVertical: 10 },
-  ledgerBtn: { flex: 1, paddingVertical: 9, borderRadius: radius.sm, backgroundColor: colors.bg, borderWidth: 1, borderColor: colors.borderStrong, alignItems: 'center' },
-  ledgerBtnText: { color: colors.ink, fontWeight: '800', fontSize: 12 },
-  callBtn: { flex: 1, paddingVertical: 9, borderRadius: radius.sm, backgroundColor: colors.successSoft, alignItems: 'center' },
-  callText: { color: colors.success, fontWeight: '800', fontSize: 12 },
-  remindBtn: { flex: 1, paddingVertical: 9, borderRadius: radius.sm, backgroundColor: colors.blueSoft, alignItems: 'center' },
-  remindText: { color: colors.blue, fontWeight: '800', fontSize: 12 },
-  waBtn: { flex: 1.4, paddingVertical: 9, borderRadius: radius.sm, backgroundColor: '#DCFCE7', borderWidth: 1, borderColor: '#86EFAC', alignItems: 'center' },
-  waText: { color: '#15803D', fontWeight: '900', fontSize: 12 },
-  ledgerSummary: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingBottom: 8, borderBottomWidth: 1, borderBottomColor: colors.border },
-  ledgerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8, paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: colors.bg },
-  ledgerLabel: { fontSize: 12, fontWeight: '700', color: colors.ink },
-  ledgerAmt: { fontSize: 12, fontWeight: '800', color: colors.ink },
-});

@@ -1,11 +1,11 @@
 import React from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
 import { formatDate } from '../../domain/calculations';
 import type { TrashItem } from '../../domain/types';
 import { Badge, Button, Card, EmptyState, SectionHeader } from '../components/ui';
 import { confirmAction } from '../contactActions';
 import { copy, type Lang } from '../i18n';
-import { colors } from '../theme';
+import { useThemedStyles, type Palette } from '../theme';
 
 interface Props {
   lang?: Lang;
@@ -15,6 +15,7 @@ interface Props {
 }
 
 export function TrashScreen({ lang = 'en', items, onRestore, onEmptyTrash }: Props) {
+  const styles = useThemedStyles(createStyles);
   const t = copy[lang];
   const confirmEmpty = () => {
     confirmAction(
@@ -62,11 +63,11 @@ export function TrashScreen({ lang = 'en', items, onRestore, onEmptyTrash }: Pro
   );
 }
 
-const styles = StyleSheet.create({
-  container: { padding: 14, gap: 10, paddingBottom: 24 },
-  flex: { flex: 1, gap: 4 },
-  rowCard: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  label: { fontSize: 14, fontWeight: '800', color: colors.ink },
-  metaRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  meta: { fontSize: 11, color: colors.muted },
-});
+const createStyles = (colors: Palette) => ({
+    container: { padding: 14, gap: 10, paddingBottom: 108 },
+    flex: { flex: 1, gap: 4 },
+    rowCard: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 10 },
+    label: { fontSize: 14, fontWeight: '800' as const, color: colors.ink },
+    metaRow: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6 },
+    meta: { fontSize: 11, color: colors.muted },
+  });

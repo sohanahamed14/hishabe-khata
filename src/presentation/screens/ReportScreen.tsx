@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
 import {
   buildCashBook,
   buildDayEndTallyText,
@@ -12,11 +12,13 @@ import {
   computeDashboardSummary,
   computeDeadStock,
   computeExpenseBreakdown,
+  computeGrowthComparison,
   computePaymentBreakdown,
   formatDate,
   formatTaka,
   inPeriod,
   roundMoney,
+  topCustomers,
   topProducts,
 } from '../../domain/calculations';
 import type { KhataSnapshot, Period } from '../../domain/types';
@@ -31,7 +33,7 @@ import {
 } from '../components/ui';
 import { shareText } from '../contactActions';
 import { copy, type Lang } from '../i18n';
-import { colors, methodColors, radius } from '../theme';
+import { getMethodColors, radius, tabularNums, useTheme, useThemedStyles, type Palette } from '../theme';
 
 const CASH_PAGE_SIZE = 20;
 
@@ -41,8 +43,129 @@ interface Props {
   onError: (msg: string) => void;
 }
 
+const createStyles = (c: Palette) => ({
+  container: { padding: 14, gap: 10, paddingBottom: 108 },
+  flex: { flex: 1 },
+  heroExtras: { flexDirection: 'row' as const, gap: 12, paddingTop: 6, borderTopWidth: 1, borderTopColor: c.heroBorder },
+  heroExtraText: { color: '#FCA5A5', fontSize: 12, fontWeight: '700' as const },
+  csvRow: { flexDirection: 'row' as const, gap: 8 },
+  cardTitle: { fontSize: 14, fontWeight: '800' as const, color: c.ink },
+  growthRow: { flexDirection: 'row' as const, gap: 8 },
+  growthBox: {
+    flex: 1,
+    backgroundColor: c.surfaceAlt,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: c.border,
+    padding: 11,
+    gap: 4,
+  },
+  growthLabel: { fontSize: 11, color: c.muted, fontWeight: '700' as const },
+  growthVal: { fontSize: 16, fontWeight: '900' as const, color: c.ink, ...tabularNums },
+  cashRow: { flexDirection: 'row' as const, gap: 8 },
+  cashBox: {
+    flex: 1,
+    backgroundColor: c.surfaceAlt,
+    padding: 10,
+    borderRadius: radius.sm,
+    alignItems: 'center' as const,
+    borderWidth: 1,
+    borderColor: c.border,
+  },
+  cashLabel: { fontSize: 11, color: c.muted, fontWeight: '700' as const },
+  cashValue: { fontSize: 14, fontWeight: '900' as const, marginTop: 2, ...tabularNums },
+  barBlock: { gap: 5 },
+  barHeader: { flexDirection: 'row' as const, justifyContent: 'space-between' as const },
+  barLabel: { fontSize: 13, fontWeight: '600' as const, color: c.ink },
+  barValue: { fontSize: 13, fontWeight: '800' as const, ...tabularNums },
+  barTrack: { height: 10, borderRadius: 5, backgroundColor: c.segmentTrack, overflow: 'hidden' as const },
+  barFill: { height: '100%' as const, borderRadius: 5 },
+  empty: { fontSize: 12, color: c.muted },
+  statLine: {
+    flexDirection: 'row' as const,
+    justifyContent: 'space-between' as const,
+    alignItems: 'center' as const,
+    paddingVertical: 6,
+    borderBottomWidth: 1,
+    borderBottomColor: c.border,
+    gap: 8,
+  },
+  statLabel: { fontSize: 13, color: c.ink, fontWeight: '600' as const },
+  statDate: { fontSize: 11, color: c.muted },
+  statVal: { fontSize: 13, color: c.ink, fontWeight: '800' as const, ...tabularNums },
+  boldText: { fontWeight: '900' as const, color: c.ink },
+  trendHeader: { flexDirection: 'row' as const, justifyContent: 'space-between' as const, alignItems: 'center' as const, gap: 8 },
+  trendToggleWrap: { width: 146 },
+  trendChart: { flexDirection: 'row' as const, alignItems: 'flex-end' as const, gap: 6, paddingTop: 6 },
+  trendCol: { flex: 1, alignItems: 'center' as const, gap: 4 },
+  trendVal: { fontSize: 10, fontWeight: '700' as const, color: c.muted, ...tabularNums },
+  trendBarTrack: {
+    width: '100%' as const,
+    height: 76,
+    backgroundColor: c.segmentTrack,
+    borderRadius: 6,
+    justifyContent: 'flex-end' as const,
+    overflow: 'hidden' as const,
+  },
+  trendBarFill: { width: '100%' as const, borderRadius: 6 },
+  trendDate: { fontSize: 10, fontWeight: '700' as const, color: c.inkMuted },
+});
+
+function CashBox({ label, value, color }: { label: string; value: string; color: string }) {
+  const styles = useThemedStyles(createStyles);
+  return (
+    <View style={styles.cashBox}>
+      <Text style={styles.cashLabel}>{label}</Text>
+      <Text style={[styles.cashValue, { color }]} numberOfLines={1} adjustsFontSizeToFit>
+        {value}
+      </Text>
+    </View>
+  );
+}
+
+function BarRow({
+  label,
+  amount,
+  ratio,
+  color,
+}: {
+  label: string;
+  amount: number;
+  ratio: number;
+  color: string;
+}) {
+  const styles = useThemedStyles(createStyles);
+  const pct = amount <= 0 ? 0 : Math.min(100, Math.max(3, Math.round(ratio * 100)));
+  return (
+    <View style={styles.barBlock}>
+      <View style={styles.barHeader}>
+        <Text style={styles.barLabel}>{label}</Text>
+        <Text style={[styles.barValue, { color }]}>{formatTaka(amount)}</Text>
+      </View>
+      <View style={styles.barTrack}>
+        <View style={[styles.barFill, { width: `${pct}%`, backgroundColor: color }]} />
+      </View>
+    </View>
+  );
+}
+
+function StatLine({ label, value, bold }: { label: string; value: string; bold?: boolean }) {
+  const styles = useThemedStyles(createStyles);
+  return (
+    <View style={styles.statLine}>
+      <Text style={[styles.statLabel, styles.flex, bold && styles.boldText]} numberOfLines={1}>
+        {label}
+      </Text>
+      <Text style={[styles.statVal, bold && styles.boldText]}>{value}</Text>
+    </View>
+  );
+}
+
 export function ReportScreen({ lang, snapshot, onError }: Props) {
   const t = copy[lang];
+  const { colors: c } = useTheme();
+  const styles = useThemedStyles(createStyles);
+  const mcMap = getMethodColors(c);
   const [period, setPeriod] = useState<Period>('today');
   const [trendMetric, setTrendMetric] = useState<'sales' | 'profit'>('sales');
   const [cashLimit, setCashLimit] = useState(CASH_PAGE_SIZE);
@@ -54,18 +177,21 @@ export function ReportScreen({ lang, snapshot, onError }: Props) {
     { key: 'all', label: t.allTime },
   ];
 
-  const { summary, top, cashBook, paymentSplit, expenseSplit, trend, deadStock } = useMemo(
-    () => ({
-      summary: computeDashboardSummary(snapshot, period),
-      top: topProducts(snapshot, period),
-      cashBook: buildCashBook(snapshot).filter((entry) => inPeriod(entry.createdAt, period)),
-      paymentSplit: computePaymentBreakdown(snapshot, period),
-      expenseSplit: computeExpenseBreakdown(snapshot, period),
-      trend: computeDailyTrend(snapshot, 7),
-      deadStock: computeDeadStock(snapshot, 30),
-    }),
-    [snapshot, period]
-  );
+  const { summary, top, customers, growth, cashBook, paymentSplit, expenseSplit, trend, deadStock } =
+    useMemo(
+      () => ({
+        summary: computeDashboardSummary(snapshot, period),
+        top: topProducts(snapshot, period),
+        customers: topCustomers(snapshot, period),
+        growth: computeGrowthComparison(snapshot),
+        cashBook: buildCashBook(snapshot).filter((entry) => inPeriod(entry.createdAt, period)),
+        paymentSplit: computePaymentBreakdown(snapshot, period),
+        expenseSplit: computeExpenseBreakdown(snapshot, period),
+        trend: computeDailyTrend(snapshot, 7),
+        deadStock: computeDeadStock(snapshot, 30),
+      }),
+      [snapshot, period]
+    );
 
   const shownCashBook = cashBook.slice(0, cashLimit);
   const maxVal = Math.max(summary.totalSales, summary.totalPurchases, summary.totalExpenses, 1);
@@ -161,11 +287,53 @@ export function ReportScreen({ lang, snapshot, onError }: Props) {
       </View>
 
       <Card>
+        <Text style={styles.cardTitle}>{t.growthTitle}</Text>
+        <View style={styles.growthRow}>
+          <View style={styles.growthBox}>
+            <Text style={styles.growthLabel}>{t.today} ({t.vsYesterday})</Text>
+            <Text style={styles.growthVal} numberOfLines={1}>{formatTaka(growth.todaySales)}</Text>
+            <Badge
+              label={
+                growth.salesDeltaPct === null
+                  ? '—'
+                  : `${growth.salesDeltaPct >= 0 ? '↑ +' : '↓ '}${growth.salesDeltaPct}%`
+              }
+              tone={
+                growth.salesDeltaPct === null
+                  ? 'neutral'
+                  : growth.salesDeltaPct >= 0
+                    ? 'success'
+                    : 'danger'
+              }
+            />
+          </View>
+          <View style={styles.growthBox}>
+            <Text style={styles.growthLabel}>{t.days7} ({t.vsLastWeek})</Text>
+            <Text style={styles.growthVal} numberOfLines={1}>{formatTaka(growth.thisWeekSales)}</Text>
+            <Badge
+              label={
+                growth.weekDeltaPct === null
+                  ? '—'
+                  : `${growth.weekDeltaPct >= 0 ? '↑ +' : '↓ '}${growth.weekDeltaPct}%`
+              }
+              tone={
+                growth.weekDeltaPct === null
+                  ? 'neutral'
+                  : growth.weekDeltaPct >= 0
+                    ? 'success'
+                    : 'danger'
+              }
+            />
+          </View>
+        </View>
+      </Card>
+
+      <Card>
         <Text style={styles.cardTitle}>Cash Flow</Text>
         <View style={styles.cashRow}>
-          <CashBox label="Cash In" value={formatTaka(summary.cashIn)} color={colors.success} />
-          <CashBox label="Cash Out" value={formatTaka(summary.cashOut)} color={colors.danger} />
-          <CashBox label="Drawer Now" value={formatTaka(summary.drawerCash)} color={colors.ink} />
+          <CashBox label="Cash In" value={formatTaka(summary.cashIn)} color={c.success} />
+          <CashBox label="Cash Out" value={formatTaka(summary.cashOut)} color={c.danger} />
+          <CashBox label="Drawer Now" value={formatTaka(summary.drawerCash)} color={c.ink} />
         </View>
       </Card>
 
@@ -188,19 +356,14 @@ export function ReportScreen({ lang, snapshot, onError }: Props) {
             const val = trendMetric === 'sales' ? pt.sales : pt.profit;
             const pct = val === 0 ? 4 : Math.max(8, Math.round((Math.abs(val) / maxTrendVal) * 100));
             const barColor =
-              val < 0 ? colors.danger : trendMetric === 'sales' ? colors.ink : colors.success;
+              val < 0 ? c.danger : trendMetric === 'sales' ? c.brandYellow : c.success;
             return (
               <View key={pt.dateKey} style={styles.trendCol}>
                 <Text style={styles.trendVal} numberOfLines={1}>
                   {val === 0 ? '0' : val >= 1000 ? `${(val / 1000).toFixed(1)}k` : String(Math.round(val))}
                 </Text>
                 <View style={styles.trendBarTrack}>
-                  <View
-                    style={[
-                      styles.trendBarFill,
-                      { height: `${pct}%`, backgroundColor: barColor },
-                    ]}
-                  />
+                  <View style={[styles.trendBarFill, { height: `${pct}%`, backgroundColor: barColor }]} />
                 </View>
                 <Text style={styles.trendDate}>{pt.label}</Text>
               </View>
@@ -211,14 +374,14 @@ export function ReportScreen({ lang, snapshot, onError }: Props) {
 
       <Card>
         <Text style={styles.cardTitle}>Sales vs Purchases vs Expenses</Text>
-        <BarRow label="Sales" amount={summary.totalSales} ratio={summary.totalSales / maxVal} color={colors.success} />
-        <BarRow label="Purchases" amount={summary.totalPurchases} ratio={summary.totalPurchases / maxVal} color={colors.blue} />
-        <BarRow label="Expenses" amount={summary.totalExpenses} ratio={summary.totalExpenses / maxVal} color={colors.danger} />
+        <BarRow label="Sales" amount={summary.totalSales} ratio={summary.totalSales / maxVal} color={c.success} />
+        <BarRow label="Purchases" amount={summary.totalPurchases} ratio={summary.totalPurchases / maxVal} color={c.blue} />
+        <BarRow label="Expenses" amount={summary.totalExpenses} ratio={summary.totalExpenses / maxVal} color={c.danger} />
         {summary.totalReturns > 0 && (
-          <BarRow label="Returns" amount={summary.totalReturns} ratio={summary.totalReturns / maxVal} color={colors.warning} />
+          <BarRow label="Returns" amount={summary.totalReturns} ratio={summary.totalReturns / maxVal} color={c.warning} />
         )}
         {summary.stockLoss > 0 && (
-          <BarRow label="Stock Loss" amount={summary.stockLoss} ratio={summary.stockLoss / maxVal} color={colors.purple} />
+          <BarRow label="Stock Loss" amount={summary.stockLoss} ratio={summary.stockLoss / maxVal} color={c.purple} />
         )}
       </Card>
 
@@ -228,7 +391,7 @@ export function ReportScreen({ lang, snapshot, onError }: Props) {
           <Text style={styles.empty}>No collections in this period.</Text>
         ) : (
           paymentSplit.map((item) => {
-            const mc = methodColors[item.method];
+            const mc = mcMap[item.method];
             return (
               <BarRow
                 key={item.method}
@@ -251,7 +414,7 @@ export function ReportScreen({ lang, snapshot, onError }: Props) {
               label={`${item.category.toUpperCase()} (${item.count})`}
               amount={item.amount}
               ratio={item.amount / maxExpVal}
-              color={colors.orange}
+              color={c.orange}
             />
           ))}
         </Card>
@@ -271,6 +434,19 @@ export function ReportScreen({ lang, snapshot, onError }: Props) {
           ))
         )}
       </Card>
+
+      {customers.length > 0 && (
+        <Card>
+          <Text style={styles.cardTitle}>{t.topCustomers}</Text>
+          {customers.map((row, index) => (
+            <StatLine
+              key={row.customerName}
+              label={`${index + 1}. ${row.customerName} (${row.ordersCount})`}
+              value={formatTaka(row.totalSpent)}
+            />
+          ))}
+        </Card>
+      )}
 
       {deadStock.length > 0 && (
         <Card>
@@ -309,7 +485,7 @@ export function ReportScreen({ lang, snapshot, onError }: Props) {
           <EmptyState icon="📊" title="No cash movement in this period" />
         ) : (
           shownCashBook.map((entry) => {
-            const mc = methodColors[entry.paymentMethod];
+            const mc = mcMap[entry.paymentMethod];
             return (
               <View key={entry.id} style={styles.statLine}>
                 <View style={styles.flex}>
@@ -323,7 +499,7 @@ export function ReportScreen({ lang, snapshot, onError }: Props) {
                 <Text
                   style={[
                     styles.statVal,
-                    { color: entry.direction === 'in' ? colors.success : colors.danger },
+                    { color: entry.direction === 'in' ? c.success : c.danger },
                   ]}
                 >
                   {entry.direction === 'in' ? '+' : '-'}
@@ -336,104 +512,9 @@ export function ReportScreen({ lang, snapshot, onError }: Props) {
         <LoadMoreButton
           shown={shownCashBook.length}
           total={cashBook.length}
-          onPress={() => setCashLimit((c) => c + CASH_PAGE_SIZE)}
+          onPress={() => setCashLimit((prev) => prev + CASH_PAGE_SIZE)}
         />
       </Card>
     </ScrollView>
   );
 }
-
-function CashBox({ label, value, color }: { label: string; value: string; color: string }) {
-  return (
-    <View style={styles.cashBox}>
-      <Text style={styles.cashLabel}>{label}</Text>
-      <Text style={[styles.cashValue, { color }]} numberOfLines={1} adjustsFontSizeToFit>
-        {value}
-      </Text>
-    </View>
-  );
-}
-
-function BarRow({
-  label,
-  amount,
-  ratio,
-  color,
-}: {
-  label: string;
-  amount: number;
-  ratio: number;
-  color: string;
-}) {
-  const pct = amount <= 0 ? 0 : Math.min(100, Math.max(3, Math.round(ratio * 100)));
-  return (
-    <View style={styles.barBlock}>
-      <View style={styles.barHeader}>
-        <Text style={styles.barLabel}>{label}</Text>
-        <Text style={[styles.barValue, { color }]}>{formatTaka(amount)}</Text>
-      </View>
-      <View style={styles.barTrack}>
-        <View
-          style={[
-            styles.barFill,
-            {
-              width: `${pct}%`,
-              backgroundColor: color,
-            },
-          ]}
-        />
-      </View>
-    </View>
-  );
-}
-
-function StatLine({ label, value, bold }: { label: string; value: string; bold?: boolean }) {
-  return (
-    <View style={styles.statLine}>
-      <Text style={[styles.statLabel, styles.flex, bold && styles.boldText]} numberOfLines={1}>
-        {label}
-      </Text>
-      <Text style={[styles.statVal, bold && styles.boldText]}>{value}</Text>
-    </View>
-  );
-}
-
-const styles = StyleSheet.create({
-  container: { padding: 14, gap: 10, paddingBottom: 24 },
-  flex: { flex: 1 },
-  heroExtras: { flexDirection: 'row', gap: 12, paddingTop: 4, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.12)' },
-  heroExtraText: { color: '#FCA5A5', fontSize: 12, fontWeight: '700' },
-  csvRow: { flexDirection: 'row', gap: 8 },
-  cardTitle: { fontSize: 14, fontWeight: '800', color: colors.ink },
-  cashRow: { flexDirection: 'row', gap: 8 },
-  cashBox: { flex: 1, backgroundColor: colors.surfaceAlt, padding: 10, borderRadius: radius.sm, alignItems: 'center', borderWidth: 1, borderColor: colors.border },
-  cashLabel: { fontSize: 11, color: colors.muted, fontWeight: '700' },
-  cashValue: { fontSize: 14, fontWeight: '900', marginTop: 2 },
-  barBlock: { gap: 5 },
-  barHeader: { flexDirection: 'row', justifyContent: 'space-between' },
-  barLabel: { fontSize: 13, fontWeight: '600', color: colors.ink },
-  barValue: { fontSize: 13, fontWeight: '800' },
-  barTrack: { height: 10, borderRadius: 5, backgroundColor: colors.bg, overflow: 'hidden' },
-  barFill: { height: '100%', borderRadius: 5 },
-  empty: { fontSize: 12, color: colors.muted },
-  statLine: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 5, borderBottomWidth: 1, borderBottomColor: colors.bg, gap: 8 },
-  statLabel: { fontSize: 13, color: colors.ink, fontWeight: '600' },
-  statDate: { fontSize: 11, color: colors.muted },
-  statVal: { fontSize: 13, color: colors.ink, fontWeight: '800' },
-  boldText: { fontWeight: '900', color: colors.ink },
-  trendHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
-  trendToggleWrap: { width: 146 },
-  trendChart: { flexDirection: 'row', alignItems: 'flex-end', gap: 6, paddingTop: 6 },
-  trendCol: { flex: 1, alignItems: 'center', gap: 4 },
-  trendVal: { fontSize: 10, fontWeight: '700', color: colors.muted },
-  trendBarTrack: {
-    width: '100%',
-    height: 76,
-    backgroundColor: colors.bg,
-    borderRadius: 6,
-    justifyContent: 'flex-end',
-    overflow: 'hidden',
-  },
-  trendBarFill: { width: '100%', borderRadius: 6 },
-  trendDate: { fontSize: 10, fontWeight: '700', color: colors.inkMuted },
-});

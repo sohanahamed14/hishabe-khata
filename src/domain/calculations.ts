@@ -9,16 +9,20 @@ import type {
   EmiPlan,
   ExpenseBreakdownItem,
   ExpenseCategory,
+  GlobalSearchResults,
+  GrowthComparison,
   KhataSnapshot,
   MethodBreakdownItem,
   PartyLedgerEntry,
   PaymentMethod,
   Period,
   Product,
+  Quotation,
   ReorderItem,
   Sale,
   SaleReturn,
   ShopProfile,
+  TopCustomer,
   TopProduct,
   WalletBalances,
 } from './types';
@@ -134,6 +138,21 @@ export function buildCashBook(snapshot: KhataSnapshot): CashEntry[] {
 
   for (const sale of snapshot.sales) {
     if (sale.voided || sale.paidAmount <= 0) continue;
+    if (sale.paymentSplits && sale.paymentSplits.length > 0) {
+      for (const split of sale.paymentSplits) {
+        if (split.amount <= 0) continue;
+        const pm = methodOf(split.method);
+        entries.push({
+          id: `sale_${sale.id}_${pm}`,
+          label: `Sale (${pm.toUpperCase()})`,
+          direction: 'in',
+          amount: split.amount,
+          paymentMethod: pm,
+          createdAt: sale.createdAt,
+        });
+      }
+      continue;
+    }
     const pm = methodOf(sale.paymentMethod);
     entries.push({
       id: `sale_${sale.id}`,
@@ -439,6 +458,15 @@ export function computePaymentBreakdown(
   };
   for (const sale of snapshot.sales) {
     if (sale.voided || sale.paidAmount <= 0 || !inPeriod(sale.createdAt, period, now)) continue;
+    if (sale.paymentSplits && sale.paymentSplits.length > 0) {
+      for (const split of sale.paymentSplits) {
+        if (split.amount <= 0) continue;
+        const pm = methodOf(split.method);
+        map[pm].amount = roundMoney(map[pm].amount + split.amount);
+        map[pm].count += 1;
+      }
+      continue;
+    }
     const pm = methodOf(sale.paymentMethod);
     map[pm].amount = roundMoney(map[pm].amount + sale.paidAmount);
     map[pm].count += 1;
@@ -598,6 +626,141 @@ export function computeOverdueDuesSummary(
   return { count, totalAmount: roundMoney(totalAmount) };
 }
 
+export function topCustomers(
+  snapshot: KhataSnapshot,
+  period: Period = 'all',
+  limit = 5,
+  now: Date = new Date()
+): TopCustomer[] {
+  const voidedSaleIds = getVoidedSaleIds(snapshot);
+  const byKey = new Map<string, TopCustomer>();
+  for (const sale of snapshot.sales) {
+    if (sale.voided || !inPeriod(sale.createdAt, period, now)) continue;
+    const name = sale.customerName?.trim();
+    if (!name) continue;
+    const key = name.toLowerCase();
+    const row = byKey.get(key) ?? { customerName: name, ordersCount: 0, totalSpent: 0 };
+    row.ordersCount += 1;
+    row.totalSpent = roundMoney(row.totalSpent + sale.totalAmount);
+    byKey.set(key, row);
+  }
+  for (const ret of snapshot.saleReturns ?? []) {
+    if (voidedSaleIds.has(ret.saleId) || !inPeriod(ret.createdAt, period, now)) continue;
+    const name = ret.customerName?.trim();
+    if (!name) continue;
+    const row = byKey.get(name.toLowerCase());
+    if (!row) continue;
+    row.totalSpent = roundMoney(Math.max(0, row.totalSpent - ret.returnSubtotal));
+  }
+  return [...byKey.values()]
+    .filter((r) => r.totalSpent > 0)
+    .sort((a, b) => b.totalSpent - a.totalSpent)
+    .slice(0, limit);
+}
+
+function calcDeltaPct(curr: number, prev: number): number | null {
+  if (prev <= 0 && curr <= 0) return null;
+  if (prev <= 0) return 100;
+  return Math.round(((curr - prev) / prev) * 100);
+}
+
+export function computeGrowthComparison(
+  snapshot: KhataSnapshot,
+  now: Date = new Date()
+): GrowthComparison {
+  const voidedSaleIds = getVoidedSaleIds(snapshot);
+  const todayKey = toLocalDateKey(now);
+  const yesterdayDt = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  const yesterdayKey = toLocalDateKey(yesterdayDt);
+
+  const nowMs = now.getTime();
+  const weekMs = 7 * DAY_MS;
+
+  let todaySales = 0;
+  let yesterdaySales = 0;
+  let thisWeekSales = 0;
+  let prevWeekSales = 0;
+
+  for (const sale of snapshot.sales) {
+    if (sale.voided) continue;
+    const dt = new Date(sale.createdAt);
+    if (Number.isNaN(dt.getTime())) continue;
+    const key = toLocalDateKey(dt);
+    if (key === todayKey) todaySales += sale.totalAmount;
+    else if (key === yesterdayKey) yesterdaySales += sale.totalAmount;
+    const diff = nowMs - dt.getTime();
+    if (diff >= 0 && diff <= weekMs) thisWeekSales += sale.totalAmount;
+    else if (diff > weekMs && diff <= 2 * weekMs) prevWeekSales += sale.totalAmount;
+  }
+
+  for (const ret of snapshot.saleReturns ?? []) {
+    if (voidedSaleIds.has(ret.saleId)) continue;
+    const dt = new Date(ret.createdAt);
+    if (Number.isNaN(dt.getTime())) continue;
+    const key = toLocalDateKey(dt);
+    if (key === todayKey) todaySales -= ret.returnSubtotal;
+    else if (key === yesterdayKey) yesterdaySales -= ret.returnSubtotal;
+    const diff = nowMs - dt.getTime();
+    if (diff >= 0 && diff <= weekMs) thisWeekSales -= ret.returnSubtotal;
+    else if (diff > weekMs && diff <= 2 * weekMs) prevWeekSales -= ret.returnSubtotal;
+  }
+
+  const tSales = roundMoney(Math.max(0, todaySales));
+  const ySales = roundMoney(Math.max(0, yesterdaySales));
+  const wSales = roundMoney(Math.max(0, thisWeekSales));
+  const pwSales = roundMoney(Math.max(0, prevWeekSales));
+
+  return {
+    todaySales: tSales,
+    yesterdaySales: ySales,
+    salesDeltaPct: calcDeltaPct(tSales, ySales),
+    thisWeekSales: wSales,
+    prevWeekSales: pwSales,
+    weekDeltaPct: calcDeltaPct(wSales, pwSales),
+  };
+}
+
+export function searchKhata(
+  snapshot: KhataSnapshot,
+  query: string,
+  limitPerGroup = 5
+): GlobalSearchResults {
+  const needle = query.trim().toLowerCase();
+  if (!needle) {
+    return { products: [], contacts: [], dues: [], sales: [], quotations: [] };
+  }
+  const match = (s?: string) => (s ? s.toLowerCase().includes(needle) : false);
+
+  return {
+    products: snapshot.products
+      .filter((p) => match(p.name) || match(p.sku) || match(p.barcode) || match(p.category))
+      .slice(0, limitPerGroup),
+    contacts: snapshot.contacts
+      .filter((c) => match(c.name) || match(c.phone) || match(c.address))
+      .slice(0, limitPerGroup),
+    dues: snapshot.dues
+      .filter((d) => match(d.partyName) || match(d.phone))
+      .slice(0, limitPerGroup),
+    sales: snapshot.sales
+      .filter(
+        (s) =>
+          match(s.id) ||
+          match(s.customerName) ||
+          s.items.some((i) => match(i.productName))
+      )
+      .slice(0, limitPerGroup),
+    quotations: (snapshot.quotations ?? [])
+      .filter(
+        (q) =>
+          match(q.id) ||
+          match(q.customerName) ||
+          match(q.note) ||
+          q.items.some((i) => match(i.productName))
+      )
+      .slice(0, limitPerGroup),
+  };
+}
+
 export function describeSale(sale: Sale): string {
   const first = sale.items[0];
   if (!first) return 'Empty sale';
@@ -640,6 +803,12 @@ export function buildReceiptText(
     (i) =>
       `${i.productName}\n  ${i.quantity}${i.unit ? ` ${i.unit}` : ''} x ${formatTaka(i.unitPrice)} = ${formatTaka(i.quantity * i.unitPrice)}`
   );
+  const splitDesc =
+    sale.paymentSplits && sale.paymentSplits.length > 1
+      ? sale.paymentSplits
+          .map((sp) => `${sp.method.toUpperCase()} ${formatTaka(sp.amount)}`)
+          .join(' + ')
+      : sale.paymentMethod.toUpperCase();
   if (lang === 'bn') {
     const lines = [
       shop.shopName,
@@ -654,7 +823,7 @@ export function buildReceiptText(
         ? `ভ্যাট/ট্যাক্স (${sale.taxPercent ?? 0}%): +${formatTaka(sale.taxAmount)}`
         : '',
       `সর্বমোট: ${formatTaka(sale.totalAmount)}`,
-      `পরিশোধ (${sale.paymentMethod.toUpperCase()}): ${formatTaka(sale.paidAmount)}`,
+      `পরিশোধ (${splitDesc}): ${formatTaka(sale.paidAmount)}`,
       sale.dueAmount > 0 ? `বাকি: ${formatTaka(sale.dueAmount)}` : '',
       sale.customerName ? `কাস্টমার: ${sale.customerName}` : '',
       'ধন্যবাদ! আবার আসবেন।',
@@ -674,10 +843,63 @@ export function buildReceiptText(
       ? `VAT/Tax (${sale.taxPercent ?? 0}%): +${formatTaka(sale.taxAmount)}`
       : '',
     `Total: ${formatTaka(sale.totalAmount)}`,
-    `Paid (${sale.paymentMethod.toUpperCase()}): ${formatTaka(sale.paidAmount)}`,
+    `Paid (${splitDesc}): ${formatTaka(sale.paidAmount)}`,
     sale.dueAmount > 0 ? `DUE: ${formatTaka(sale.dueAmount)}` : '',
     sale.customerName ? `Customer: ${sale.customerName}` : '',
     'Thank you!',
+  ];
+  return lines.filter((line) => line !== '').join('\n');
+}
+
+export function buildQuotationText(
+  quote: Quotation,
+  shop: ShopProfile,
+  lang: 'en' | 'bn' = 'en'
+): string {
+  const ref = quote.id.slice(-6).toUpperCase();
+  const dt = formatDate(quote.createdAt);
+  const itemLines = quote.items.map(
+    (i) =>
+      `${i.productName}\n  ${i.quantity}${i.unit ? ` ${i.unit}` : ''} x ${formatTaka(i.unitPrice)} = ${formatTaka(i.quantity * i.unitPrice)}`
+  );
+  if (lang === 'bn') {
+    const lines = [
+      shop.shopName,
+      shop.phone ? `ফোন: ${shop.phone}` : '',
+      `কোটেশন / দরপত্র: #${ref}  তারিখ: ${dt}`,
+      quote.validUntil ? `মেয়াদ: ${quote.validUntil} পর্যন্ত` : '',
+      quote.customerName ? `কাস্টমার: ${quote.customerName}` : '',
+      '--------------------------',
+      ...itemLines,
+      '--------------------------',
+      `মোট: ${formatTaka(quote.subtotal)}`,
+      quote.discount > 0 ? `ছাড়: -${formatTaka(quote.discount)}` : '',
+      quote.taxAmount && quote.taxAmount > 0
+        ? `ভ্যাট/ট্যাক্স (${quote.taxPercent ?? 0}%): +${formatTaka(quote.taxAmount)}`
+        : '',
+      `আনুমানিক সর্বমোট: ${formatTaka(quote.totalAmount)}`,
+      quote.note ? `নোট: ${quote.note}` : '',
+      'ধন্যবাদ! এটি একটি মূল্য প্রস্তাব (রসিদ নয়)।',
+    ];
+    return lines.filter((line) => line !== '').join('\n');
+  }
+  const lines = [
+    shop.shopName,
+    shop.phone ? `Tel: ${shop.phone}` : '',
+    `QUOTATION: #${ref}  Date: ${dt}`,
+    quote.validUntil ? `Valid Until: ${quote.validUntil}` : '',
+    quote.customerName ? `Customer: ${quote.customerName}` : '',
+    '--------------------------',
+    ...itemLines,
+    '--------------------------',
+    `Subtotal: ${formatTaka(quote.subtotal)}`,
+    quote.discount > 0 ? `Discount: -${formatTaka(quote.discount)}` : '',
+    quote.taxAmount && quote.taxAmount > 0
+      ? `VAT/Tax (${quote.taxPercent ?? 0}%): +${formatTaka(quote.taxAmount)}`
+      : '',
+    `Estimated Total: ${formatTaka(quote.totalAmount)}`,
+    quote.note ? `Note: ${quote.note}` : '',
+    'Thank you! (Price estimate only, not an invoice.)',
   ];
   return lines.filter((line) => line !== '').join('\n');
 }
@@ -980,7 +1202,9 @@ export function buildSalesCsv(snapshot: KhataSnapshot): string {
       s.paidAmount,
       s.dueAmount,
       returned,
-      s.paymentMethod.toUpperCase(),
+      s.paymentSplits && s.paymentSplits.length > 1
+        ? s.paymentSplits.map((sp) => sp.method.toUpperCase()).join('+')
+        : s.paymentMethod.toUpperCase(),
       s.customerName ?? '',
       status,
     ]

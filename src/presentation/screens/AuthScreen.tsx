@@ -6,14 +6,13 @@ import {
   SafeAreaView,
   ScrollView,
   StatusBar as RNStatusBar,
-  StyleSheet,
   Text,
   View,
 } from 'react-native';
 import type { AuthMode } from '../../domain/auth';
 import { Button, Input, SegmentedControl } from '../components/ui';
 import { copy, type Lang } from '../i18n';
-import { colors, radius, shadows } from '../theme';
+import { radius, shadows, useTheme, useThemedStyles, type Palette } from '../theme';
 
 type AuthTab = 'signin' | 'signup' | 'link';
 
@@ -36,6 +35,103 @@ interface Props {
   onContinueOffline: () => void;
 }
 
+const androidTopInset = Platform.OS === 'android' ? (RNStatusBar.currentHeight ?? 0) : 0;
+
+const createStyles = (c: Palette, isDark: boolean) => ({
+  flex: { flex: 1 },
+  safe: { flex: 1, backgroundColor: c.headerBg, paddingTop: androidTopInset },
+  scroll: { flexGrow: 1, paddingBottom: 32, backgroundColor: c.bg },
+  heroBand: {
+    backgroundColor: c.headerBg,
+    paddingHorizontal: 20,
+    paddingTop: 22,
+    paddingBottom: 62,
+    borderBottomLeftRadius: 30,
+    borderBottomRightRadius: 30,
+    alignItems: 'center' as const,
+  },
+  heroInner: { width: '100%' as const, maxWidth: 460, gap: 6 },
+  heroTopRow: { flexDirection: 'row' as const, justifyContent: 'space-between' as const, alignItems: 'center' as const, marginBottom: 4 },
+  heroActions: { flexDirection: 'row' as const, gap: 6, alignItems: 'center' as const },
+  brandMark: {
+    width: 48,
+    height: 48,
+    borderRadius: 15,
+    backgroundColor: c.heroGold,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+    ...shadows.md,
+  },
+  brandMarkText: { color: '#0B1220', fontSize: 26, fontWeight: '900' as const },
+  iconPill: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: c.heroSurface,
+    borderWidth: 1,
+    borderColor: c.heroBorder,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+  },
+  iconPillText: { color: c.heroText, fontSize: 15, fontWeight: '800' as const },
+  langPill: {
+    backgroundColor: c.heroGold,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: radius.pill,
+  },
+  langText: { color: '#0B1220', fontSize: 11, fontWeight: '900' as const },
+  brandTitle: { fontSize: 28, fontWeight: '900' as const, color: c.heroText },
+  brandSub: { fontSize: 13, fontWeight: '600' as const, color: c.heroSub },
+  modePill: {
+    alignSelf: 'flex-start' as const,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: radius.pill,
+    marginTop: 6,
+  },
+  modePillLive: { backgroundColor: c.successSoft },
+  modePillDemo: { backgroundColor: c.heroSurface, borderWidth: 1, borderColor: c.heroBorder },
+  modeText: { fontSize: 11, fontWeight: '800' as const },
+  modeTextLive: { color: c.success },
+  modeTextDemo: { color: c.heroGold },
+  cardWrap: { width: '100%' as const, maxWidth: 460, alignSelf: 'center' as const, paddingHorizontal: 16, marginTop: -38 },
+  card: {
+    backgroundColor: c.surface,
+    borderRadius: radius.xl,
+    padding: 18,
+    borderWidth: 1,
+    borderColor: c.border,
+    gap: 10,
+    ...(isDark ? {} : shadows.lg),
+  },
+  errorBanner: { backgroundColor: c.dangerSoft, padding: 10, borderRadius: radius.sm },
+  errorText: { color: c.danger, fontSize: 12, fontWeight: '700' as const },
+  noticeBanner: { backgroundColor: c.successSoft, padding: 10, borderRadius: radius.sm },
+  noticeText: { color: c.success, fontSize: 12, fontWeight: '700' as const },
+  label: { fontSize: 12, fontWeight: '700' as const, color: c.muted, marginTop: 2 },
+  linkAction: {
+    color: c.blue,
+    fontWeight: '700' as const,
+    fontSize: 13,
+    textAlign: 'center' as const,
+    paddingVertical: 4,
+  },
+  helperText: { fontSize: 12, color: c.muted },
+  linkSection: { borderTopWidth: 1, borderTopColor: c.border, paddingTop: 10, gap: 8 },
+  skipBtn: {
+    marginTop: 18,
+    alignSelf: 'center' as const,
+    paddingVertical: 11,
+    paddingHorizontal: 20,
+    borderRadius: radius.pill,
+    backgroundColor: c.surface,
+    borderWidth: 1,
+    borderColor: c.borderStrong,
+  },
+  skipText: { color: c.inkMuted, fontWeight: '800' as const, fontSize: 13 },
+});
+
 export function AuthScreen({
   lang,
   onToggleLang,
@@ -55,6 +151,8 @@ export function AuthScreen({
   onContinueOffline,
 }: Props) {
   const t = copy[lang];
+  const { scheme, toggleTheme } = useTheme();
+  const styles = useThemedStyles(createStyles);
   const [tab, setTab] = useState<AuthTab>('signin');
   const [email, setEmail] = useState(pendingEmail || '');
   const [password, setPassword] = useState('');
@@ -88,9 +186,14 @@ export function AuthScreen({
                 <View style={styles.brandMark}>
                   <Text style={styles.brandMarkText}>৳</Text>
                 </View>
-                <Pressable style={styles.langPill} onPress={onToggleLang}>
-                  <Text style={styles.langText}>{lang === 'en' ? 'বাংলা' : 'EN'}</Text>
-                </Pressable>
+                <View style={styles.heroActions}>
+                  <Pressable style={styles.iconPill} onPress={toggleTheme}>
+                    <Text style={styles.iconPillText}>{scheme === 'dark' ? '☀' : '☾'}</Text>
+                  </Pressable>
+                  <Pressable style={styles.langPill} onPress={onToggleLang}>
+                    <Text style={styles.langText}>{lang === 'en' ? 'বাংলা' : 'EN'}</Text>
+                  </Pressable>
+                </View>
               </View>
               <Text style={styles.brandTitle}>{t.appName}</Text>
               <Text style={styles.brandSub}>
@@ -243,88 +346,3 @@ export function AuthScreen({
     </SafeAreaView>
   );
 }
-
-const androidTopInset = Platform.OS === 'android' ? (RNStatusBar.currentHeight ?? 0) : 0;
-
-const styles = StyleSheet.create({
-  flex: { flex: 1 },
-  safe: { flex: 1, backgroundColor: colors.brandYellow, paddingTop: androidTopInset },
-  scroll: { flexGrow: 1, paddingBottom: 32, backgroundColor: colors.bg },
-  heroBand: {
-    backgroundColor: colors.brandYellow,
-    paddingHorizontal: 20,
-    paddingTop: 22,
-    paddingBottom: 60,
-    borderBottomLeftRadius: 28,
-    borderBottomRightRadius: 28,
-    alignItems: 'center',
-  },
-  heroInner: { width: '100%', maxWidth: 460, gap: 6 },
-  heroTopRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 },
-  brandMark: {
-    width: 48,
-    height: 48,
-    borderRadius: 15,
-    backgroundColor: colors.ink,
-    alignItems: 'center',
-    justifyContent: 'center',
-    ...shadows.md,
-  },
-  brandMarkText: { color: colors.brandYellow, fontSize: 26, fontWeight: '900' },
-  langPill: {
-    backgroundColor: colors.ink,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: radius.pill,
-  },
-  langText: { color: colors.brandYellow, fontSize: 11, fontWeight: '800' },
-  brandTitle: { fontSize: 28, fontWeight: '900', color: colors.ink },
-  brandSub: { fontSize: 13, fontWeight: '600', color: colors.inkMuted },
-  modePill: {
-    alignSelf: 'flex-start',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: radius.pill,
-    marginTop: 6,
-  },
-  modePillLive: { backgroundColor: colors.successSoft },
-  modePillDemo: { backgroundColor: colors.surface },
-  modeText: { fontSize: 11, fontWeight: '800' },
-  modeTextLive: { color: colors.success },
-  modeTextDemo: { color: colors.warning },
-  cardWrap: { width: '100%', maxWidth: 460, alignSelf: 'center', paddingHorizontal: 16, marginTop: -38 },
-  card: {
-    backgroundColor: colors.surface,
-    borderRadius: radius.lg,
-    padding: 18,
-    borderWidth: 1,
-    borderColor: colors.border,
-    gap: 10,
-    ...shadows.lg,
-  },
-  errorBanner: { backgroundColor: colors.dangerSoft, padding: 10, borderRadius: radius.sm },
-  errorText: { color: colors.danger, fontSize: 12, fontWeight: '700' },
-  noticeBanner: { backgroundColor: colors.successSoft, padding: 10, borderRadius: radius.sm },
-  noticeText: { color: colors.success, fontSize: 12, fontWeight: '700' },
-  label: { fontSize: 12, fontWeight: '700', color: colors.muted, marginTop: 2 },
-  linkAction: {
-    color: colors.blue,
-    fontWeight: '700',
-    fontSize: 13,
-    textAlign: 'center',
-    paddingVertical: 4,
-  },
-  helperText: { fontSize: 12, color: colors.muted },
-  linkSection: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 10, gap: 8 },
-  skipBtn: {
-    marginTop: 18,
-    alignSelf: 'center',
-    paddingVertical: 11,
-    paddingHorizontal: 20,
-    borderRadius: radius.pill,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-  },
-  skipText: { color: colors.inkMuted, fontWeight: '800', fontSize: 13 },
-});

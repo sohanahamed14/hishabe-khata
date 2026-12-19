@@ -12,7 +12,9 @@ import type {
   AdjustStockInput,
   CashAdjustmentInput,
   CollectDueInput,
+  ConvertQuotationInput,
   CreateEmiInput,
+  CreateQuotationInput,
   HoldCartInput,
   KhataUseCases,
   QuickSaleInput,
@@ -220,6 +222,16 @@ export function useKhata(useCases: KhataUseCases, enabled = true) {
         runAction(() => useCases.holdCart(input), 'Bill put on hold.'),
       deleteHeldCart: (cartId: string) =>
         runAction(() => useCases.deleteHeldCart(cartId)),
+      createQuotation: (input: CreateQuotationInput) =>
+        runAction(() => useCases.createQuotation(input), 'Quotation saved.'),
+      convertQuotationToSale: (input: ConvertQuotationInput) =>
+        runAction(() => useCases.convertQuotationToSale(input), 'Quotation converted to sale!', (next) =>
+          setLastSale(next.sales[0] ?? null)
+        ),
+      cancelQuotation: (quotationId: string) =>
+        runAction(() => useCases.cancelQuotation(quotationId), 'Quotation cancelled.'),
+      deleteQuotation: (quotationId: string) =>
+        runAction(() => useCases.deleteQuotation(quotationId), 'Quotation deleted.'),
       addStaff: (input: AddStaffInput) =>
         runAction(() => useCases.addStaff(input), 'Staff member added.'),
       updateStaff: (input: UpdateStaffInput) =>

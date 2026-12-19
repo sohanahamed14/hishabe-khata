@@ -1,5 +1,5 @@
 import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
 import type { RecordBulkPurchaseInput, RecordPurchaseInput } from '../../application/useCases';
 import { formatDate, formatTaka, roundMoney, roundQty } from '../../domain/calculations';
 import type { Contact, PaymentMethod, Product, Purchase } from '../../domain/types';
@@ -17,7 +17,7 @@ import {
 } from '../components/ui';
 import { confirmAction, parseNumberInput } from '../contactActions';
 import { copy, type Lang } from '../i18n';
-import { colors, methodColors, radius } from '../theme';
+import { getMethodColors, radius, tabularNums, useTheme, useThemedStyles, type Palette } from '../theme';
 
 const PAGE_SIZE = 20;
 
@@ -41,6 +41,80 @@ interface PurchaseCartLine {
   unitCost: number;
 }
 
+const createStyles = (c: Palette) => ({
+  container: { padding: 14, gap: 10, paddingBottom: 108 },
+  flex: { flex: 1, gap: 3 },
+  label: { fontSize: 12, fontWeight: '700' as const, color: c.inkMuted },
+  chipRow: { gap: 8, paddingVertical: 2 },
+  chip: {
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: c.borderStrong,
+    backgroundColor: c.surfaceAlt,
+    maxWidth: 180,
+    gap: 2,
+  },
+  chipActive: { backgroundColor: c.chipActiveBg, borderColor: c.chipActiveBg },
+  chipText: { fontSize: 12, color: c.ink, fontWeight: '800' as const },
+  chipTextActive: { color: c.chipActiveFg },
+  chipSub: { fontSize: 10, color: c.muted, fontWeight: '600' as const },
+  chipSubActive: { color: c.chipActiveFg, opacity: 0.8 },
+  selectedBar: {
+    flexDirection: 'row' as const,
+    justifyContent: 'space-between' as const,
+    alignItems: 'center' as const,
+    backgroundColor: c.brandYellowSoft,
+    borderRadius: radius.sm,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    gap: 8,
+  },
+  selectedName: { flex: 1, fontSize: 12, fontWeight: '800' as const, color: c.ink },
+  row: { flexDirection: 'row' as const, gap: 8 },
+  half: { flex: 1 },
+  historyCard: {
+    backgroundColor: c.surface,
+    padding: 12,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: c.border,
+    flexDirection: 'row' as const,
+    justifyContent: 'space-between' as const,
+    alignItems: 'center' as const,
+    gap: 10,
+  },
+  titleRow: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6, flexWrap: 'wrap' as const },
+  metaRow: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6, marginTop: 2 },
+  histTitle: { fontSize: 14, fontWeight: '800' as const, color: c.ink },
+  histSub: { fontSize: 11, color: c.muted },
+  unitMeta: { fontSize: 11, color: c.muted, fontWeight: '600' as const },
+  rightCol: { alignItems: 'flex-end' as const, gap: 6 },
+  histAmount: { fontSize: 15, fontWeight: '900' as const, color: c.blue, ...tabularNums },
+  undoBtn: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: radius.xs,
+    backgroundColor: c.dangerSoft,
+  },
+  undoText: { fontSize: 11, fontWeight: '800' as const, color: c.danger },
+  emptyText: { fontSize: 12, color: c.muted },
+  disabled: { opacity: 0.45 },
+  cartBox: {
+    backgroundColor: c.surfaceAlt,
+    borderWidth: 1,
+    borderColor: c.borderStrong,
+    borderRadius: radius.sm,
+    padding: 10,
+    gap: 6,
+  },
+  cartTop: { flexDirection: 'row' as const, justifyContent: 'space-between' as const, alignItems: 'center' as const },
+  cartLine: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 8 },
+  cartLineText: { flex: 1, fontSize: 12, fontWeight: '700' as const, color: c.ink },
+  cartLineAmt: { fontSize: 12, fontWeight: '800' as const, color: c.blue, ...tabularNums },
+});
+
 const PurchaseRow = memo(function PurchaseRow({
   purchase,
   busy,
@@ -50,8 +124,9 @@ const PurchaseRow = memo(function PurchaseRow({
   busy: boolean;
   onUndo: (p: Purchase) => void;
 }) {
-  const method = purchase.paymentMethod ?? 'cash';
-  const mc = methodColors[method];
+  const { colors: c } = useTheme();
+  const styles = useThemedStyles(createStyles);
+  const mc = getMethodColors(c)[purchase.paymentMethod ?? 'cash'];
   const unpaid = roundMoney(Math.max(0, purchase.totalCost - purchase.paidAmount));
   return (
     <View style={styles.historyCard}>
@@ -96,6 +171,7 @@ export function BuyScreen({
   onError,
 }: Props) {
   const t = copy[lang];
+  const styles = useThemedStyles(createStyles);
   const [productId, setProductId] = useState(products[0]?.id ?? '');
   const [productQuery, setProductQuery] = useState('');
   const [supplierName, setSupplierName] = useState('');
@@ -291,10 +367,7 @@ export function BuyScreen({
                       setUnitCost(String(p.costPrice));
                     }}
                   >
-                    <Text
-                      style={[styles.chipText, active && styles.chipTextActive]}
-                      numberOfLines={1}
-                    >
+                    <Text style={[styles.chipText, active && styles.chipTextActive]} numberOfLines={1}>
                       {p.name}
                     </Text>
                     <Text style={[styles.chipSub, active && styles.chipSubActive]}>
@@ -324,7 +397,7 @@ export function BuyScreen({
           value={supplierName}
           placeholder="Supplier Name"
           onChangeText={setSupplierName}
-          onSelect={(c) => setSupplierName(c.name)}
+          onSelect={(ct) => setSupplierName(ct.name)}
         />
         <View style={styles.row}>
           <Input
@@ -369,9 +442,7 @@ export function BuyScreen({
                 <Text style={styles.cartLineAmt}>
                   {formatTaka(roundMoney(line.quantity * line.unitCost))}
                 </Text>
-                <Pressable
-                  onPress={() => setCart((prev) => prev.filter((_, i) => i !== idx))}
-                >
+                <Pressable onPress={() => setCart((prev) => prev.filter((_, i) => i !== idx))}>
                   <Text style={styles.undoText}>✕</Text>
                 </Pressable>
               </View>
@@ -423,82 +494,8 @@ export function BuyScreen({
       <LoadMoreButton
         shown={shownPurchases.length}
         total={filteredPurchases.length}
-        onPress={() => setVisibleCount((c) => c + PAGE_SIZE)}
+        onPress={() => setVisibleCount((prev) => prev + PAGE_SIZE)}
       />
     </ScrollView>
   );
 }
-
-const styles = StyleSheet.create({
-  container: { padding: 14, gap: 10, paddingBottom: 24 },
-  flex: { flex: 1, gap: 3 },
-  label: { fontSize: 12, fontWeight: '700', color: colors.inkMuted },
-  chipRow: { gap: 8, paddingVertical: 2 },
-  chip: {
-    paddingHorizontal: 11,
-    paddingVertical: 8,
-    borderRadius: radius.sm,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    backgroundColor: colors.surfaceAlt,
-    maxWidth: 180,
-    gap: 2,
-  },
-  chipActive: { backgroundColor: colors.ink, borderColor: colors.ink },
-  chipText: { fontSize: 12, color: colors.ink, fontWeight: '800' },
-  chipTextActive: { color: colors.brandYellow },
-  chipSub: { fontSize: 10, color: colors.muted, fontWeight: '600' },
-  chipSubActive: { color: '#CBD5E1' },
-  selectedBar: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    backgroundColor: colors.brandYellowSoft,
-    borderRadius: radius.sm,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    gap: 8,
-  },
-  selectedName: { flex: 1, fontSize: 12, fontWeight: '800', color: colors.ink },
-  row: { flexDirection: 'row', gap: 8 },
-  half: { flex: 1 },
-  historyCard: {
-    backgroundColor: colors.surface,
-    padding: 12,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    gap: 10,
-  },
-  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
-  metaRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 },
-  histTitle: { fontSize: 14, fontWeight: '800', color: colors.ink },
-  histSub: { fontSize: 11, color: colors.muted },
-  unitMeta: { fontSize: 11, color: colors.muted, fontWeight: '600' },
-  rightCol: { alignItems: 'flex-end', gap: 6 },
-  histAmount: { fontSize: 15, fontWeight: '900', color: colors.blue },
-  undoBtn: {
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: radius.xs,
-    backgroundColor: colors.dangerSoft,
-  },
-  undoText: { fontSize: 11, fontWeight: '800', color: colors.danger },
-  emptyText: { fontSize: 12, color: colors.muted },
-  disabled: { opacity: 0.45 },
-  cartBox: {
-    backgroundColor: colors.surfaceAlt,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    borderRadius: radius.sm,
-    padding: 10,
-    gap: 6,
-  },
-  cartTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  cartLine: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  cartLineText: { flex: 1, fontSize: 12, fontWeight: '700', color: colors.ink },
-  cartLineAmt: { fontSize: 12, fontWeight: '800', color: colors.blue },
-});

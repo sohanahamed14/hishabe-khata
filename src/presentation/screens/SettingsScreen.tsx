@@ -1,12 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
 import type { UpdateShopInput } from '../../application/useCases';
 import type { AuthMode, AuthUser } from '../../domain/auth';
 import type { ShopProfile } from '../../domain/types';
-import { Badge, Button, Card, Input, SectionHeader } from '../components/ui';
+import { Badge, Button, Card, Input, SectionHeader, SegmentedControl } from '../components/ui';
 import { confirmAction, parseNumberInput, shareText } from '../contactActions';
 import { copy, type Lang } from '../i18n';
-import { colors } from '../theme';
+import { useThemedStyles, type Palette, type ThemeScheme } from '../theme';
 
 interface Props {
   lang: Lang;
@@ -14,6 +14,8 @@ interface Props {
   trashCount: number;
   authUser: AuthUser | null;
   authMode: AuthMode;
+  themeScheme: ThemeScheme;
+  onToggleTheme: () => void;
   busy?: boolean;
   canLoadDemo?: boolean;
   onSignOut: () => Promise<void>;
@@ -26,12 +28,22 @@ interface Props {
   onError: (message: string) => void;
 }
 
+const createStyles = (c: Palette) => ({
+  container: { padding: 14, gap: 10, paddingBottom: 108 },
+  flex: { flex: 1 },
+  accountRow: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 8 },
+  accountEmail: { fontSize: 14, fontWeight: '800' as const, color: c.ink },
+  hint: { fontSize: 12, color: c.muted },
+});
+
 export function SettingsScreen({
   lang,
   shop,
   trashCount,
   authUser,
   authMode,
+  themeScheme,
+  onToggleTheme,
   busy = false,
   canLoadDemo = false,
   onSignOut,
@@ -44,6 +56,7 @@ export function SettingsScreen({
   onError,
 }: Props) {
   const t = copy[lang];
+  const styles = useThemedStyles(createStyles);
   const [shopName, setShopName] = useState(shop.shopName);
   const [ownerName, setOwnerName] = useState(shop.ownerName);
   const [phone, setPhone] = useState(shop.phone);
@@ -109,6 +122,20 @@ export function SettingsScreen({
 
   return (
     <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
+      <SectionHeader title={t.appearance} />
+      <Card>
+        <SegmentedControl<ThemeScheme>
+          value={themeScheme}
+          onChange={(next) => {
+            if (next !== themeScheme) onToggleTheme();
+          }}
+          options={[
+            { key: 'light', label: `☀ ${t.lightMode}` },
+            { key: 'dark', label: `☾ ${t.darkMode}` },
+          ]}
+        />
+      </Card>
+
       <SectionHeader title="Account & Authentication" />
       <Card>
         <View style={styles.accountRow}>
@@ -198,11 +225,3 @@ export function SettingsScreen({
     </ScrollView>
   );
 }
-
-const styles = StyleSheet.create({
-  container: { padding: 14, gap: 10, paddingBottom: 24 },
-  flex: { flex: 1 },
-  accountRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  accountEmail: { fontSize: 14, fontWeight: '800', color: colors.ink },
-  hint: { fontSize: 12, color: colors.muted },
-});

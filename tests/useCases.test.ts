@@ -13,6 +13,7 @@ import {
   buildExpensesCsv,
   buildPartyLedger,
   buildPartyStatementText,
+  buildQuotationText,
   buildReceiptText,
   buildReorderList,
   buildReportText,
@@ -22,6 +23,7 @@ import {
   computeDashboardSummary,
   computeDeadStock,
   computeExpenseBreakdown,
+  computeGrowthComparison,
   computeOverdueDuesSummary,
   computePaymentBreakdown,
   computeWalletBalances,
@@ -32,6 +34,8 @@ import {
   getExpiryStatus,
   getNextEmiDueDate,
   inPeriod,
+  searchKhata,
+  topCustomers,
   topProducts,
 } from '../src/domain/calculations.ts';
 import { InMemoryKhataRepository } from '../src/infrastructure/inMemoryRepo.ts';
@@ -1435,4 +1439,268 @@ test('computeDailyTrend, computeDeadStock, computeOverdueDuesSummary & corrupt b
   const imported = await useCases.importBackup(corrupt);
   assert.equal(imported.products.length, 1);
   assert.equal(imported.sales.length, 0);
+});
+
+test('v2.0 split payments: recordSale splits wallets, tracks partial due, formats receipt/CSV, and voidSale reverses both', async () => {
+  const repo = new InMemoryKhataRepository(createEmptySnapshot('split@test.com'));
+  const useCases = createKhataUseCases(repo);
+  const withProd = await useCases.addProduct({
+    name: 'Cooking Oil',
+    category: 'Grocery',
+    costPrice: 150,
+    sellPrice: 200,
+    stock: 20,
+  });
+  const pid = withProd.products[0]!.id;
+
+  // Rejects split total exceeding invoice total (5 * 200 = 1000)
+  await assert.rejects(
+    () =>
+      useCases.recordSale({
+        items: [{ productId: pid, quantity: 5 }],
+        discount: 0,
+        paidAmount: 1200,
+        paymentMethod: 'cash',
+        paymentSplits: [
+          { method: 'cash', amount: 700 },
+          { method: 'bkash', amount: 500 },
+        ],
+      }),
+    /between 0 and the total/i
+  );
+
+  // Rejects non-positive split amount
+  await assert.rejects(
+    () =>
+      useCases.recordSale({
+        items: [{ productId: pid, quantity: 5 }],
+        discount: 0,
+        paidAmount: 500,
+        paymentMethod: 'cash',
+        paymentSplits: [
+          { method: 'cash', amount: 500 },
+          { method: 'bkash', amount: 0 },
+        ],
+      }),
+    /positive|invalid|greater/i
+  );
+
+  // Total 1000 -> Cash 400 + bKash 350 = 750 paid, 250 due
+  const after = await useCases.recordSale({
+    items: [{ productId: pid, quantity: 5 }],
+    discount: 0,
+    paidAmount: 750,
+    customerName: 'Nadia Mart',
+    paymentMethod: 'cash',
+    paymentSplits: [
+      { method: 'cash', amount: 400 },
+      { method: 'bkash', amount: 350 },
+    ],
+  });
+  const sale = after.sales[0]!;
+  assert.equal(sale.paidAmount, 750);
+  assert.equal(sale.dueAmount, 250);
+  assert.equal(sale.paymentMethod, 'cash');
+  assert.equal(sale.paymentSplits?.length, 2);
+
+  const wallets = computeWalletBalances(after);
+  assert.equal(wallets.cash, 400);
+  assert.equal(wallets.bkash, 350);
+
+  const breakdown = computePaymentBreakdown(after, 'all');
+  assert.equal(breakdown.find((b) => b.method === 'cash')!.amount, 400);
+  assert.equal(breakdown.find((b) => b.method === 'bkash')!.amount, 350);
+
+  const receipt = buildReceiptText(sale, 'Split Shop', 'en');
+  assert.match(receipt, /CASH ৳400 \+ BKASH ৳350/);
+
+  const csv = buildSalesCsv(after);
+  assert.match(csv, /CASH\+BKASH/);
+
+  // voidSale reverses both wallets back to 0 and restores stock
+  const voided = await useCases.voidSale(sale.id);
+  const voidedWallets = computeWalletBalances(voided);
+  assert.equal(voidedWallets.cash, 0);
+  assert.equal(voidedWallets.bkash, 0);
+  assert.equal(voided.products[0]!.stock, 20);
+  assert.equal(voided.dues.length, 0);
+});
+
+test('v2.0 quotations lifecycle: create, format EN/BN, convert with quoted price & split payment, cancel & delete guards', async () => {
+  const repo = new InMemoryKhataRepository(createEmptySnapshot('quote@test.com'));
+  const useCases = createKhataUseCases(repo);
+  const withProd = await useCases.addProduct({
+    name: 'Basmati Rice',
+    category: 'Grocery',
+    costPrice: 100,
+    sellPrice: 140,
+    stock: 10,
+  });
+  const pid = withProd.products[0]!.id;
+
+  const created = await useCases.createQuotation({
+    customerName: 'Rafi Catering',
+    customerPhone: '01711000000',
+    items: [{ productId: pid, quantity: 6, unitPrice: 130 }], // bargained price 130 vs 140
+    discount: 80,
+    validUntil: '2026-12-31',
+    note: 'Delivery included',
+  });
+  assert.equal(created.quotations?.length, 1);
+  assert.equal(created.products[0]!.stock, 10); // untouched
+  assert.equal(created.dues.length, 0); // untouched
+
+  const q = created.quotations![0]!;
+  assert.equal(q.totalAmount, 700); // 6 * 130 - 80 = 700
+  assert.equal(q.status, 'open');
+
+  const enText = buildQuotationText(q, 'Hishabe Store', 'en');
+  assert.match(enText, /QUOTATION/);
+  assert.match(enText, /Basmati Rice/);
+  assert.match(enText, /Rafi Catering/);
+
+  const bnText = buildQuotationText(q, 'হিসাবে স্টোর', 'bn');
+  assert.match(bnText, /কোটেশন/);
+  assert.match(bnText, /Basmati Rice/);
+
+  // Insufficient stock quote fails to convert
+  const tooBig = await useCases.createQuotation({
+    customerName: 'Big Order',
+    discount: 0,
+    items: [{ productId: pid, quantity: 50 }],
+  });
+  const bigQ = tooBig.quotations![0]!;
+  await assert.rejects(
+    () => useCases.convertQuotationToSale({ quotationId: bigQ.id, paymentMethod: 'cash', paidAmount: 0 }),
+    /stock/i
+  );
+
+  // Convert open quote with split payment (300 cash + 200 nagad = 500 paid, 200 due)
+  const converted = await useCases.convertQuotationToSale({
+    quotationId: q.id,
+    paidAmount: 500,
+    paymentMethod: 'cash',
+    paymentSplits: [
+      { method: 'cash', amount: 300 },
+      { method: 'nagad', amount: 200 },
+    ],
+  });
+  const convertedQ = converted.quotations!.find((x) => x.id === q.id)!;
+  assert.equal(convertedQ.status, 'converted');
+  assert.ok(convertedQ.convertedSaleId);
+  assert.equal(converted.products[0]!.stock, 4); // 10 - 6
+  const sale = converted.sales.find((s) => s.id === convertedQ.convertedSaleId)!;
+  assert.equal(sale.items[0]!.unitPrice, 130); // preserved quoted price
+  assert.equal(sale.totalAmount, 700);
+  assert.equal(sale.paidAmount, 500);
+  assert.equal(sale.dueAmount, 200);
+  assert.equal(computeWalletBalances(converted).cash, 300);
+  assert.equal(computeWalletBalances(converted).nagad, 200);
+
+  // Rejects double conversion and cancelling a converted quote
+  await assert.rejects(
+    () => useCases.convertQuotationToSale({ quotationId: q.id, paidAmount: 0, paymentMethod: 'cash' }),
+    /converted|open/i
+  );
+  await assert.rejects(() => useCases.cancelQuotation(q.id), /converted|open/i);
+
+  // Cancel and delete open quote
+  const cancelled = await useCases.cancelQuotation(bigQ.id);
+  assert.equal(cancelled.quotations!.find((x) => x.id === bigQ.id)!.status, 'cancelled');
+  const deleted = await useCases.deleteQuotation(bigQ.id);
+  assert.equal(deleted.quotations!.some((x) => x.id === bigQ.id), false);
+});
+
+test('v2.0 contact creditLimit: validates non-negative, persists, and clears when 0', async () => {
+  const repo = new InMemoryKhataRepository(createEmptySnapshot('limit@test.com'));
+  const useCases = createKhataUseCases(repo);
+
+  await assert.rejects(
+    () => useCases.addContact({ name: 'Bad', type: 'customer', phone: '01700000001', creditLimit: -100 }),
+    /negative|limit/i
+  );
+
+  const added = await useCases.addContact({
+    name: 'Hasan Shop',
+    type: 'customer',
+    phone: '01700000002',
+    creditLimit: 5000,
+  });
+  const c = added.contacts[0]!;
+  assert.equal(c.creditLimit, 5000);
+
+  const updated = await useCases.updateContact({
+    id: c.id,
+    name: c.name,
+    type: c.type,
+    phone: c.phone,
+    creditLimit: 8000,
+  });
+  assert.equal(updated.contacts[0]!.creditLimit, 8000);
+
+  const cleared = await useCases.updateContact({
+    id: c.id,
+    name: c.name,
+    type: c.type,
+    phone: c.phone,
+    creditLimit: 0,
+  });
+  assert.equal(cleared.contacts[0]!.creditLimit, undefined);
+});
+
+test('v2.0 analytics & global search: computeGrowthComparison, topCustomers subtracts returns, searchKhata hits all 5 groups', async () => {
+  const repo = new InMemoryKhataRepository(createEmptySnapshot('analytics@test.com'));
+  const useCases = createKhataUseCases(repo);
+  const withProd = await useCases.addProduct({
+    name: 'Alpha Tea',
+    category: 'Beverage',
+    costPrice: 80,
+    sellPrice: 120,
+    stock: 20,
+  });
+  const pid = withProd.products[0]!.id;
+  await useCases.addContact({
+    name: 'Alpha Traders',
+    type: 'customer',
+    phone: '01755555555',
+    creditLimit: 1000,
+  });
+  const afterSale = await useCases.recordSale({
+    items: [{ productId: pid, quantity: 5 }],
+    discount: 0,
+    customerName: 'Alpha Traders',
+    paidAmount: 400,
+    paymentMethod: 'cash',
+  });
+  const saleId = afterSale.sales[0]!.id;
+  await useCases.returnSale({
+    saleId,
+    items: [{ productId: pid, quantity: 1 }],
+    paymentMethod: 'cash',
+  });
+  const finalSnap = await useCases.createQuotation({
+    customerName: 'Alpha Traders',
+    discount: 0,
+    items: [{ productId: pid, quantity: 2 }],
+  });
+
+  // topCustomers subtracts returned amount: 600 - 120 = 480
+  const customers = topCustomers(finalSnap, 'all', 5);
+  assert.equal(customers.length, 1);
+  assert.equal(customers[0]!.customerName, 'Alpha Traders');
+  assert.equal(customers[0]!.totalSpent, 480);
+
+  // computeGrowthComparison reflects today's net sales
+  const growth = computeGrowthComparison(finalSnap, new Date());
+  assert.equal(growth.todaySales, 480);
+  assert.equal(growth.yesterdaySales, 0);
+  assert.equal(growth.thisWeekSales, 480);
+
+  // searchKhata matches all 5 entity groups
+  const found = searchKhata(finalSnap, 'alpha');
+  assert.equal(found.products.length, 1);
+  assert.equal(found.contacts.length, 1);
+  assert.equal(found.dues.length, 1);
+  assert.equal(found.sales.length, 1);
+  assert.equal(found.quotations.length, 1);
 });

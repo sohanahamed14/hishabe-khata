@@ -1,11 +1,12 @@
-import React from 'react';
+// LAYER 4: PRESENTATION — Shared 2.0 UI Kit (theme-aware Light/Dark + ErrorBoundary).
+
+import React, { Component } from 'react';
 import {
   KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
   ScrollView,
-  StyleSheet,
   Text,
   TextInput,
   View,
@@ -13,7 +14,180 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
-import { colors, radius, shadows } from '../theme';
+import { radius, shadows, tabularNums, useTheme, useThemedStyles, type Palette } from '../theme';
+
+const createStyles = (c: Palette, isDark: boolean) => ({
+  flex: { flex: 1 },
+  card: {
+    backgroundColor: c.surface,
+    borderRadius: radius.lg,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: c.border,
+    gap: 10,
+    ...(isDark ? {} : shadows.sm),
+  },
+  hero: {
+    backgroundColor: c.heroBg,
+    borderRadius: radius.xl,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: c.heroBorder,
+    gap: 10,
+    overflow: 'hidden' as const,
+    ...shadows.lg,
+  },
+  heroAccentBar: {
+    position: 'absolute' as const,
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 3,
+    backgroundColor: c.heroGold,
+  },
+  heroRow: { flexDirection: 'row' as const, alignItems: 'center' as const, justifyContent: 'space-between' as const, gap: 10 },
+  heroLabel: { color: c.heroSub, fontSize: 12, fontWeight: '600' as const, letterSpacing: 0.2 },
+  heroValue: { color: c.heroGold, fontSize: 30, fontWeight: '900' as const, marginTop: 2, ...tabularNums },
+  heroSub: { color: c.heroSub, fontSize: 11, fontWeight: '600' as const, marginTop: 3 },
+  sectionHeader: {
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    justifyContent: 'space-between' as const,
+    gap: 8,
+    marginTop: 4,
+  },
+  sectionTitle: { fontSize: 15, fontWeight: '800' as const, color: c.ink, letterSpacing: -0.1 },
+  sectionCount: { fontSize: 13, fontWeight: '700' as const, color: c.muted },
+  badge: {
+    alignSelf: 'flex-start' as const,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: radius.xs,
+  },
+  badgeText: { fontSize: 10, fontWeight: '800' as const, letterSpacing: 0.3 },
+  btn: {
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+  },
+  btnCompact: { paddingVertical: 8, paddingHorizontal: 11, borderRadius: radius.sm },
+  btnText: { fontSize: 14, fontWeight: '800' as const },
+  btnTextCompact: { fontSize: 12, fontWeight: '800' as const },
+  btnDisabled: { opacity: 0.45 },
+  btnPressed: { opacity: 0.86, transform: [{ scale: 0.985 }] },
+  input: {
+    borderWidth: 1,
+    borderColor: c.borderStrong,
+    borderRadius: radius.sm,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    backgroundColor: c.surfaceAlt,
+    color: c.ink,
+    fontSize: 14,
+  },
+  inputMultiline: { minHeight: 88, textAlignVertical: 'top' as const },
+  searchWrap: {
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    backgroundColor: c.surface,
+    borderWidth: 1,
+    borderColor: c.borderStrong,
+    borderRadius: radius.sm,
+    paddingHorizontal: 11,
+    gap: 6,
+    ...(isDark ? {} : shadows.sm),
+  },
+  searchGlyph: { fontSize: 16, color: c.muted, fontWeight: '700' as const },
+  searchInput: { flex: 1, paddingVertical: 10, fontSize: 14, color: c.ink },
+  clearBtn: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: c.surfaceAlt,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+  },
+  clearText: { fontSize: 15, fontWeight: '800' as const, color: c.muted },
+  segment: {
+    flexDirection: 'row' as const,
+    backgroundColor: c.segmentTrack,
+    borderRadius: radius.sm,
+    padding: 3,
+    gap: 3,
+  },
+  segBtn: { flex: 1, paddingVertical: 8, paddingHorizontal: 6, borderRadius: radius.xs + 2, alignItems: 'center' as const },
+  segBtnActive: { backgroundColor: c.surface, ...(isDark ? {} : shadows.sm) },
+  segText: { fontSize: 12, fontWeight: '700' as const, color: c.muted },
+  segTextActive: { color: c.ink, fontWeight: '900' as const },
+  empty: {
+    backgroundColor: c.surface,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: c.borderStrong,
+    borderStyle: 'dashed' as const,
+    padding: 24,
+    alignItems: 'center' as const,
+    gap: 6,
+  },
+  emptyIconBox: {
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    backgroundColor: c.brandYellowSoft,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+    marginBottom: 2,
+  },
+  emptyIcon: { fontSize: 20, color: c.brandYellowDeep },
+  emptyTitle: { fontSize: 14, fontWeight: '800' as const, color: c.ink, textAlign: 'center' as const },
+  emptySub: { fontSize: 12, color: c.muted, textAlign: 'center' as const },
+  emptyAction: { marginTop: 8, alignSelf: 'stretch' as const },
+  modalBackdrop: { flex: 1, backgroundColor: 'rgba(2,6,23,0.62)', justifyContent: 'flex-end' as const },
+  modalDismiss: { flex: 1 },
+  sheet: {
+    backgroundColor: c.surface,
+    borderTopLeftRadius: radius.xl,
+    borderTopRightRadius: radius.xl,
+    borderTopWidth: isDark ? 1 : 0,
+    borderColor: c.borderStrong,
+    maxHeight: '88%' as const,
+    paddingBottom: 16,
+    ...shadows.lg,
+  },
+  sheetHandle: {
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: c.borderStrong,
+    alignSelf: 'center' as const,
+    marginTop: 10,
+  },
+  sheetHeader: {
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    justifyContent: 'space-between' as const,
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: c.border,
+  },
+  sheetTitle: { flex: 1, fontSize: 16, fontWeight: '900' as const, color: c.ink },
+  sheetCloseBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: c.surfaceAlt,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+  },
+  sheetCloseText: { fontSize: 13, fontWeight: '900' as const, color: c.inkMuted },
+  sheetScroll: { maxHeight: 540 },
+  sheetContent: { padding: 16, gap: 10 },
+});
 
 export function Card({
   children,
@@ -22,6 +196,7 @@ export function Card({
   children: React.ReactNode;
   style?: StyleProp<ViewStyle>;
 }) {
+  const styles = useThemedStyles(createStyles);
   return <View style={[styles.card, style]}>{children}</View>;
 }
 
@@ -38,8 +213,10 @@ export function HeroCard({
   right?: React.ReactNode;
   children?: React.ReactNode;
 }) {
+  const styles = useThemedStyles(createStyles);
   return (
     <View style={styles.hero}>
+      <View style={styles.heroAccentBar} />
       <View style={styles.heroRow}>
         <View style={styles.flex}>
           <Text style={styles.heroLabel}>{label}</Text>
@@ -64,6 +241,7 @@ export function SectionHeader({
   count?: number;
   action?: React.ReactNode;
 }) {
+  const styles = useThemedStyles(createStyles);
   return (
     <View style={styles.sectionHeader}>
       <Text style={styles.sectionTitle} numberOfLines={1}>
@@ -82,13 +260,15 @@ export function Badge({
   label: string;
   tone?: 'neutral' | 'success' | 'danger' | 'warning' | 'info' | 'purple';
 }) {
+  const { colors: c } = useTheme();
+  const styles = useThemedStyles(createStyles);
   const palette = {
-    neutral: { bg: colors.bg, fg: colors.inkMuted },
-    success: { bg: colors.successSoft, fg: colors.success },
-    danger: { bg: colors.dangerSoft, fg: colors.danger },
-    warning: { bg: colors.warningSoft, fg: colors.warning },
-    info: { bg: colors.blueSoft, fg: colors.blue },
-    purple: { bg: colors.purpleSoft, fg: colors.purple },
+    neutral: { bg: c.surfaceAlt, fg: c.inkMuted },
+    success: { bg: c.successSoft, fg: c.success },
+    danger: { bg: c.dangerSoft, fg: c.danger },
+    warning: { bg: c.warningSoft, fg: c.warning },
+    info: { bg: c.blueSoft, fg: c.blue },
+    purple: { bg: c.purpleSoft, fg: c.purple },
   }[tone];
 
   return (
@@ -115,13 +295,17 @@ export function Button({
   compact?: boolean;
   style?: StyleProp<ViewStyle>;
 }) {
+  const { colors: c, isDark } = useTheme();
+  const styles = useThemedStyles(createStyles);
   const palette = {
-    primary: { bg: colors.brandYellow, fg: colors.ink, border: colors.brandYellowDark },
-    dark: { bg: colors.ink, fg: colors.brandYellow, border: colors.ink },
-    soft: { bg: colors.surfaceAlt, fg: colors.ink, border: colors.borderStrong },
-    danger: { bg: colors.dangerSoft, fg: colors.danger, border: '#FECACA' },
-    success: { bg: colors.successSoft, fg: colors.success, border: '#BBF7D0' },
-    info: { bg: colors.blueSoft, fg: colors.blue, border: '#BFDBFE' },
+    primary: { bg: c.brandYellow, fg: '#0B1220', border: c.brandYellowDark },
+    dark: isDark
+      ? { bg: '#1E293B', fg: '#FACC15', border: '#334155' }
+      : { bg: '#0B1220', fg: '#FACC15', border: '#0B1220' },
+    soft: { bg: c.surfaceAlt, fg: c.ink, border: c.borderStrong },
+    danger: { bg: c.dangerSoft, fg: c.danger, border: isDark ? '#7F1D1D' : '#FECACA' },
+    success: { bg: c.successSoft, fg: c.success, border: isDark ? '#065F46' : '#BBF7D0' },
+    info: { bg: c.blueSoft, fg: c.blue, border: isDark ? '#1E40AF' : '#BFDBFE' },
   }[tone];
 
   return (
@@ -172,13 +356,15 @@ export function Input({
   onSubmitEditing?: () => void;
   autoCapitalize?: 'none' | 'sentences' | 'words' | 'characters';
 }) {
+  const { colors: c } = useTheme();
+  const styles = useThemedStyles(createStyles);
   return (
     <TextInput
       style={[styles.input, multiline && styles.inputMultiline, style]}
       value={value}
       onChangeText={onChangeText}
       placeholder={placeholder}
-      placeholderTextColor={colors.subtle}
+      placeholderTextColor={c.subtle}
       keyboardType={keyboardType}
       secureTextEntry={secureTextEntry}
       multiline={multiline}
@@ -200,6 +386,8 @@ export function SearchBar({
   placeholder: string;
   onSubmitEditing?: () => void;
 }) {
+  const { colors: c } = useTheme();
+  const styles = useThemedStyles(createStyles);
   return (
     <View style={styles.searchWrap}>
       <Text style={styles.searchGlyph}>⌕</Text>
@@ -208,7 +396,7 @@ export function SearchBar({
         value={value}
         onChangeText={onChangeText}
         placeholder={placeholder}
-        placeholderTextColor={colors.subtle}
+        placeholderTextColor={c.subtle}
         onSubmitEditing={onSubmitEditing}
         returnKeyType="search"
       />
@@ -230,6 +418,7 @@ export function SegmentedControl<T extends string>({
   value: T;
   onChange: (next: T) => void;
 }) {
+  const styles = useThemedStyles(createStyles);
   return (
     <View style={styles.segment}>
       {options.map((opt) => {
@@ -261,6 +450,7 @@ export function EmptyState({
   subtitle?: string;
   action?: React.ReactNode;
 }) {
+  const styles = useThemedStyles(createStyles);
   return (
     <View style={styles.empty}>
       <View style={styles.emptyIconBox}>
@@ -304,6 +494,7 @@ export function SheetModal({
   onClose: () => void;
   children: React.ReactNode;
 }) {
+  const styles = useThemedStyles(createStyles);
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <KeyboardAvoidingView
@@ -334,162 +525,53 @@ export function SheetModal({
   );
 }
 
-const styles = StyleSheet.create({
-  flex: { flex: 1 },
-  card: {
-    backgroundColor: colors.surface,
-    borderRadius: radius.md,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: colors.border,
-    gap: 10,
-    ...shadows.sm,
-  },
-  hero: {
-    backgroundColor: colors.ink,
-    borderRadius: radius.lg,
-    padding: 16,
-    gap: 10,
-    ...shadows.md,
-  },
-  heroRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
-  heroLabel: { color: '#CBD5E1', fontSize: 12, fontWeight: '600', letterSpacing: 0.2 },
-  heroValue: { color: colors.brandYellow, fontSize: 28, fontWeight: '900', marginTop: 2 },
-  heroSub: { color: '#94A3B8', fontSize: 11, fontWeight: '600', marginTop: 3 },
-  sectionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-    marginTop: 4,
-  },
-  sectionTitle: { fontSize: 15, fontWeight: '800', color: colors.ink },
-  sectionCount: { fontSize: 13, fontWeight: '700', color: colors.muted },
-  badge: {
-    alignSelf: 'flex-start',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: radius.xs,
-  },
-  badgeText: { fontSize: 10, fontWeight: '800', letterSpacing: 0.3 },
-  btn: {
-    paddingVertical: 12,
-    paddingHorizontal: 14,
-    borderRadius: radius.sm + 2,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  btnCompact: { paddingVertical: 8, paddingHorizontal: 11, borderRadius: radius.sm },
-  btnText: { fontSize: 14, fontWeight: '800' },
-  btnTextCompact: { fontSize: 12, fontWeight: '800' },
-  btnDisabled: { opacity: 0.45 },
-  btnPressed: { opacity: 0.85, transform: [{ scale: 0.99 }] },
-  input: {
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    borderRadius: radius.sm,
-    paddingHorizontal: 11,
-    paddingVertical: 9,
-    backgroundColor: colors.surfaceAlt,
-    color: colors.ink,
-    fontSize: 14,
-  },
-  inputMultiline: { minHeight: 88, textAlignVertical: 'top' },
-  searchWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    borderRadius: radius.sm + 2,
-    paddingHorizontal: 10,
-    gap: 6,
-    ...shadows.sm,
-  },
-  searchGlyph: { fontSize: 16, color: colors.muted, fontWeight: '700' },
-  searchInput: { flex: 1, paddingVertical: 9, fontSize: 14, color: colors.ink },
-  clearBtn: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: colors.bg,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  clearText: { fontSize: 15, fontWeight: '800', color: colors.muted },
-  segment: {
-    flexDirection: 'row',
-    backgroundColor: '#E2E8F0',
-    borderRadius: radius.sm + 2,
-    padding: 3,
-    gap: 3,
-  },
-  segBtn: { flex: 1, paddingVertical: 8, paddingHorizontal: 6, borderRadius: radius.sm, alignItems: 'center' },
-  segBtnActive: { backgroundColor: colors.surface, ...shadows.sm },
-  segText: { fontSize: 12, fontWeight: '700', color: colors.inkMuted },
-  segTextActive: { color: colors.ink, fontWeight: '900' },
-  empty: {
-    backgroundColor: colors.surface,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderStyle: 'dashed',
-    padding: 24,
-    alignItems: 'center',
-    gap: 6,
-  },
-  emptyIconBox: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: colors.brandYellowSoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 2,
-  },
-  emptyIcon: { fontSize: 20 },
-  emptyTitle: { fontSize: 14, fontWeight: '800', color: colors.ink, textAlign: 'center' },
-  emptySub: { fontSize: 12, color: colors.muted, textAlign: 'center' },
-  emptyAction: { marginTop: 8, alignSelf: 'stretch' },
-  modalBackdrop: { flex: 1, backgroundColor: 'rgba(15,23,42,0.45)', justifyContent: 'flex-end' },
-  modalDismiss: { flex: 1 },
-  sheet: {
-    backgroundColor: colors.surface,
-    borderTopLeftRadius: radius.xl,
-    borderTopRightRadius: radius.xl,
-    maxHeight: '88%',
-    paddingBottom: 16,
-    ...shadows.lg,
-  },
-  sheetHandle: {
-    width: 40,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: colors.borderStrong,
-    alignSelf: 'center',
-    marginTop: 10,
-  },
-  sheetHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingTop: 10,
-    paddingBottom: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-  },
-  sheetTitle: { flex: 1, fontSize: 16, fontWeight: '900', color: colors.ink },
-  sheetCloseBtn: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    backgroundColor: colors.bg,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  sheetCloseText: { fontSize: 13, fontWeight: '900', color: colors.inkMuted },
-  sheetScroll: { maxHeight: 520 },
-  sheetContent: { padding: 16, gap: 10 },
-});
+interface ErrorBoundaryState {
+  hasError: boolean;
+  message: string;
+}
+
+export class ErrorBoundary extends Component<{ children: React.ReactNode }, ErrorBoundaryState> {
+  state: ErrorBoundaryState = { hasError: false, message: '' };
+
+  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    return { hasError: true, message: error?.message || 'Unexpected rendering error.' };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <View
+          style={{
+            flex: 1,
+            backgroundColor: '#090E17',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 24,
+            gap: 12,
+          }}
+        >
+          <Text style={{ fontSize: 36, color: '#FACC15', fontWeight: '900' }}>৳</Text>
+          <Text style={{ fontSize: 18, color: '#F8FAFC', fontWeight: '900', textAlign: 'center' }}>
+            Something went wrong
+          </Text>
+          <Text style={{ fontSize: 13, color: '#94A3B8', textAlign: 'center' }}>
+            {this.state.message}
+          </Text>
+          <Pressable
+            onPress={() => this.setState({ hasError: false, message: '' })}
+            style={{
+              marginTop: 8,
+              backgroundColor: '#FACC15',
+              paddingHorizontal: 20,
+              paddingVertical: 11,
+              borderRadius: 10,
+            }}
+          >
+            <Text style={{ color: '#0B1220', fontWeight: '900', fontSize: 14 }}>Reload Screen</Text>
+          </Pressable>
+        </View>
+      );
+    }
+    return this.props.children;
+  }
+}

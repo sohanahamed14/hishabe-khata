@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
 import type { CreateEmiInput, UpdateEmiInput } from '../../application/useCases';
 import {
   buildEmiReminderText,
@@ -23,7 +23,7 @@ import {
 } from '../components/ui';
 import { confirmAction, openCall, openSms, openWhatsApp, parseNumberInput } from '../contactActions';
 import { copy, type Lang } from '../i18n';
-import { colors, radius } from '../theme';
+import { radius, useTheme, useThemedStyles, type Palette } from '../theme';
 
 interface Props {
   lang: Lang;
@@ -58,6 +58,8 @@ export function EmiScreen({
   onCollectInstallment,
   onError,
 }: Props) {
+  const { colors: c } = useTheme();
+  const styles = useThemedStyles(createStyles);
   const t = copy[lang];
   const isSalesOnly = activeRole === 'sales';
   const [showCreate, setShowCreate] = useState(plans.length === 0);
@@ -313,7 +315,7 @@ export function EmiScreen({
                 <View
                   style={[
                     styles.progressFill,
-                    { width: `${pct}%`, backgroundColor: settled ? colors.success : colors.brandYellowDark },
+                    { width: `${pct}%`, backgroundColor: settled ? c.success : c.brandYellowDark },
                   ]}
                 />
               </View>
@@ -446,35 +448,35 @@ export function EmiScreen({
   );
 }
 
-const styles = StyleSheet.create({
-  container: { padding: 14, gap: 10, paddingBottom: 24 },
-  flex: { flex: 1 },
-  row: { flexDirection: 'row', gap: 6, alignItems: 'center' },
-  cardTitle: { fontSize: 14, fontWeight: '800', color: colors.ink },
-  subLabel: { fontSize: 11, fontWeight: '700', color: colors.muted },
-  walletCard: { padding: 11, gap: 6 },
-  planTop: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  planTitle: { fontSize: 14, fontWeight: '800', color: colors.ink },
-  planMeta: { fontSize: 11, color: colors.muted, marginTop: 2 },
-  rightCol: { alignItems: 'flex-end', gap: 4 },
-  planRemain: { fontSize: 15, fontWeight: '900', color: colors.danger },
-  progressTrack: {
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: colors.bg,
-    overflow: 'hidden',
-  },
-  progressFill: { height: '100%', borderRadius: 3 },
-  collectBtn: { minWidth: 92, paddingVertical: 10 },
-  histBtn: { flex: 1.6, backgroundColor: colors.bg, borderWidth: 1, borderColor: colors.borderStrong, paddingVertical: 9, paddingHorizontal: 6, borderRadius: radius.sm, alignItems: 'center' },
-  histBtnText: { color: colors.ink, fontWeight: '800', fontSize: 11 },
-  historyBox: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 8, gap: 5 },
-  histLine: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  histAmt: { fontSize: 12, fontWeight: '800', color: colors.success },
-  callBtn: { flex: 1, backgroundColor: colors.successSoft, paddingVertical: 9, borderRadius: radius.sm, alignItems: 'center' },
-  callText: { color: colors.success, fontWeight: '800', fontSize: 12 },
-  smsBtn: { flex: 1, backgroundColor: colors.blueSoft, paddingVertical: 9, borderRadius: radius.sm, alignItems: 'center' },
-  smsText: { color: colors.blue, fontWeight: '800', fontSize: 12 },
-  waBtn: { flex: 1, backgroundColor: '#DCFCE7', borderWidth: 1, borderColor: '#86EFAC', paddingVertical: 9, borderRadius: radius.sm, alignItems: 'center' },
-  waText: { color: '#15803D', fontWeight: '900', fontSize: 12 },
-});
+const createStyles = (colors: Palette) => ({
+    container: { padding: 14, gap: 10, paddingBottom: 108 },
+    flex: { flex: 1 },
+    row: { flexDirection: 'row' as const, gap: 6, alignItems: 'center' as const },
+    cardTitle: { fontSize: 14, fontWeight: '800' as const, color: colors.ink },
+    subLabel: { fontSize: 11, fontWeight: '700' as const, color: colors.muted },
+    walletCard: { padding: 11, gap: 6 },
+    planTop: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 8 },
+    planTitle: { fontSize: 14, fontWeight: '800' as const, color: colors.ink },
+    planMeta: { fontSize: 11, color: colors.muted, marginTop: 2 },
+    rightCol: { alignItems: 'flex-end' as const, gap: 4 },
+    planRemain: { fontSize: 15, fontWeight: '900' as const, color: colors.danger },
+    progressTrack: {
+      height: 6,
+      borderRadius: 3,
+      backgroundColor: colors.bg,
+      overflow: 'hidden' as const,
+    },
+    progressFill: { height: '100%' as const, borderRadius: 3 },
+    collectBtn: { minWidth: 92, paddingVertical: 10 },
+    histBtn: { flex: 1.6, backgroundColor: colors.bg, borderWidth: 1, borderColor: colors.borderStrong, paddingVertical: 9, paddingHorizontal: 6, borderRadius: radius.sm, alignItems: 'center' as const },
+    histBtnText: { color: colors.ink, fontWeight: '800' as const, fontSize: 11 },
+    historyBox: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 8, gap: 5 },
+    histLine: { flexDirection: 'row' as const, justifyContent: 'space-between' as const, alignItems: 'center' as const },
+    histAmt: { fontSize: 12, fontWeight: '800' as const, color: colors.success },
+    callBtn: { flex: 1, backgroundColor: colors.successSoft, paddingVertical: 9, borderRadius: radius.sm, alignItems: 'center' as const },
+    callText: { color: colors.success, fontWeight: '800' as const, fontSize: 12 },
+    smsBtn: { flex: 1, backgroundColor: colors.blueSoft, paddingVertical: 9, borderRadius: radius.sm, alignItems: 'center' as const },
+    smsText: { color: colors.blue, fontWeight: '800' as const, fontSize: 12 },
+    waBtn: { flex: 1, backgroundColor: colors.successSoft, borderWidth: 1, borderColor: colors.success, paddingVertical: 9, borderRadius: radius.sm, alignItems: 'center' as const },
+    waText: { color: colors.success, fontWeight: '900' as const, fontSize: 12 },
+  });

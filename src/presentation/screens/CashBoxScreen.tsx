@@ -1,5 +1,5 @@
 import React, { memo, useEffect, useMemo, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
 import type { CashAdjustmentInput, TransferWalletInput } from '../../application/useCases';
 import { buildCashBook, formatDate, formatTaka, roundMoney } from '../../domain/calculations';
 import type {
@@ -23,7 +23,7 @@ import {
 } from '../components/ui';
 import { parseNumberInput } from '../contactActions';
 import { copy, type Lang } from '../i18n';
-import { colors, methodColors, radius } from '../theme';
+import { getMethodColors, radius, tabularNums, useTheme, useThemedStyles, type Palette } from '../theme';
 
 type WalletFilter = 'all' | PaymentMethod;
 const PAGE_SIZE = 25;
@@ -48,8 +48,55 @@ interface Props {
   onError: (msg: string) => void;
 }
 
+const createStyles = (c: Palette) => ({
+  container: { padding: 14, gap: 10, paddingBottom: 108 },
+  flex: { flex: 1 },
+  row: { flexDirection: 'row' as const, gap: 8, alignItems: 'center' as const },
+  cardHeader: { flexDirection: 'row' as const, justifyContent: 'space-between' as const, alignItems: 'center' as const },
+  totalPill: {
+    backgroundColor: c.heroSurface,
+    borderWidth: 1,
+    borderColor: c.heroBorder,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: radius.sm,
+    alignItems: 'flex-end' as const,
+  },
+  totalPillLabel: { color: c.heroSub, fontSize: 10, fontWeight: '700' as const },
+  totalPillVal: { color: c.heroText, fontSize: 13, fontWeight: '900' as const, marginTop: 1, ...tabularNums },
+  walletGrid: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: 8 },
+  walletTile: {
+    flexBasis: '48%' as const,
+    flexGrow: 1,
+    padding: 12,
+    borderRadius: radius.md,
+    gap: 2,
+  },
+  walletLabel: { fontSize: 11, fontWeight: '800' as const, letterSpacing: 0.2 },
+  walletVal: { fontSize: 17, fontWeight: '900' as const, ...tabularNums },
+  cardTitle: { fontSize: 14, fontWeight: '800' as const, color: c.ink },
+  subLabel: { fontSize: 11, fontWeight: '700' as const, color: c.muted },
+  inlineBtn: { minWidth: 78, paddingVertical: 10 },
+  entryRow: {
+    backgroundColor: c.surface,
+    padding: 12,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: c.border,
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    gap: 10,
+  },
+  walletDot: { width: 8, height: 8, borderRadius: 4 },
+  entryTitle: { fontSize: 13, fontWeight: '700' as const, color: c.ink },
+  entryDate: { fontSize: 11, color: c.muted, marginTop: 1 },
+  entryAmt: { fontSize: 14, fontWeight: '900' as const, ...tabularNums },
+});
+
 const LedgerRow = memo(function LedgerRow({ entry }: { entry: CashEntry }) {
-  const mc = methodColors[entry.paymentMethod];
+  const { colors: c } = useTheme();
+  const styles = useThemedStyles(createStyles);
+  const mc = getMethodColors(c)[entry.paymentMethod];
   return (
     <View style={styles.entryRow}>
       <View style={[styles.walletDot, { backgroundColor: mc.fg }]} />
@@ -64,7 +111,7 @@ const LedgerRow = memo(function LedgerRow({ entry }: { entry: CashEntry }) {
       <Text
         style={[
           styles.entryAmt,
-          { color: entry.direction === 'in' ? colors.success : colors.danger },
+          { color: entry.direction === 'in' ? c.success : c.danger },
         ]}
       >
         {entry.direction === 'in' ? '+' : '-'}
@@ -73,6 +120,28 @@ const LedgerRow = memo(function LedgerRow({ entry }: { entry: CashEntry }) {
     </View>
   );
 });
+
+function WalletTile({
+  label,
+  value,
+  color,
+  bg,
+}: {
+  label: string;
+  value: string;
+  color: string;
+  bg: string;
+}) {
+  const styles = useThemedStyles(createStyles);
+  return (
+    <View style={[styles.walletTile, { backgroundColor: bg }]}>
+      <Text style={[styles.walletLabel, { color }]}>{label}</Text>
+      <Text style={[styles.walletVal, { color }]} numberOfLines={1} adjustsFontSizeToFit>
+        {value}
+      </Text>
+    </View>
+  );
+}
 
 export function CashBoxScreen({
   lang,
@@ -86,6 +155,9 @@ export function CashBoxScreen({
   onError,
 }: Props) {
   const t = copy[lang];
+  const { colors: c } = useTheme();
+  const styles = useThemedStyles(createStyles);
+  const mcMap = getMethodColors(c);
   const isSalesOnly = activeRole === 'sales';
   const [openingInput, setOpeningInput] = useState(String(snapshot.openingCash));
   const [direction, setDirection] = useState<'in' | 'out'>('in');
@@ -207,10 +279,10 @@ export function CashBoxScreen({
       {!isSalesOnly && (
         <>
           <View style={styles.walletGrid}>
-            <WalletTile label="bKash" value={formatTaka(w.bkash)} color={methodColors.bkash.fg} bg={methodColors.bkash.bg} />
-            <WalletTile label="Nagad" value={formatTaka(w.nagad)} color={methodColors.nagad.fg} bg={methodColors.nagad.bg} />
-            <WalletTile label="Card / Bank" value={formatTaka(w.card)} color={methodColors.card.fg} bg={methodColors.card.bg} />
-            <WalletTile label="Cash Drawer" value={formatTaka(w.cash)} color={methodColors.cash.fg} bg={methodColors.cash.bg} />
+            <WalletTile label="bKash" value={formatTaka(w.bkash)} color={mcMap.bkash.fg} bg={mcMap.bkash.bg} />
+            <WalletTile label="Nagad" value={formatTaka(w.nagad)} color={mcMap.nagad.fg} bg={mcMap.nagad.bg} />
+            <WalletTile label="Card / Bank" value={formatTaka(w.card)} color={mcMap.card.fg} bg={mcMap.card.bg} />
+            <WalletTile label="Cash Drawer" value={formatTaka(w.cash)} color={mcMap.cash.fg} bg={mcMap.cash.bg} />
           </View>
 
           <Card>
@@ -241,7 +313,7 @@ export function CashBoxScreen({
               label={
                 busy
                   ? t.loading
-                  : `Transfer ${methodColors[fromMethod].label} → ${methodColors[toMethod].label}`
+                  : `Transfer ${mcMap[fromMethod].label} → ${mcMap[toMethod].label}`
               }
               tone="dark"
               disabled={busy || fromMethod === toMethod}
@@ -353,72 +425,8 @@ export function CashBoxScreen({
       <LoadMoreButton
         shown={shownEntries.length}
         total={filteredEntries.length}
-        onPress={() => setVisibleCount((c) => c + PAGE_SIZE)}
+        onPress={() => setVisibleCount((prev) => prev + PAGE_SIZE)}
       />
     </ScrollView>
   );
 }
-
-function WalletTile({
-  label,
-  value,
-  color,
-  bg,
-}: {
-  label: string;
-  value: string;
-  color: string;
-  bg: string;
-}) {
-  return (
-    <View style={[styles.walletTile, { backgroundColor: bg }]}>
-      <Text style={[styles.walletLabel, { color }]}>{label}</Text>
-      <Text style={[styles.walletVal, { color }]} numberOfLines={1} adjustsFontSizeToFit>
-        {value}
-      </Text>
-    </View>
-  );
-}
-
-const styles = StyleSheet.create({
-  container: { padding: 14, gap: 10, paddingBottom: 24 },
-  flex: { flex: 1 },
-  row: { flexDirection: 'row', gap: 8, alignItems: 'center' },
-  cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  totalPill: {
-    backgroundColor: 'rgba(255,255,255,0.1)',
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRadius: radius.sm,
-    alignItems: 'flex-end',
-  },
-  totalPillLabel: { color: '#CBD5E1', fontSize: 10, fontWeight: '700' },
-  totalPillVal: { color: '#FFFFFF', fontSize: 13, fontWeight: '900', marginTop: 1 },
-  walletGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  walletTile: {
-    flexBasis: '48%',
-    flexGrow: 1,
-    padding: 12,
-    borderRadius: radius.md,
-    gap: 2,
-  },
-  walletLabel: { fontSize: 11, fontWeight: '800', letterSpacing: 0.2 },
-  walletVal: { fontSize: 17, fontWeight: '900' },
-  cardTitle: { fontSize: 14, fontWeight: '800', color: colors.ink },
-  subLabel: { fontSize: 11, fontWeight: '700', color: colors.muted },
-  inlineBtn: { minWidth: 78, paddingVertical: 10 },
-  entryRow: {
-    backgroundColor: colors.surface,
-    padding: 12,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  walletDot: { width: 8, height: 8, borderRadius: 4 },
-  entryTitle: { fontSize: 13, fontWeight: '700', color: colors.ink },
-  entryDate: { fontSize: 11, color: colors.muted, marginTop: 1 },
-  entryAmt: { fontSize: 14, fontWeight: '900' },
-});

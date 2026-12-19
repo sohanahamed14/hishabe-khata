@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
 import { formatTaka, roundMoney } from '../../domain/calculations';
 import { Badge, Card, Input } from '../components/ui';
 import { parseNumberInput } from '../contactActions';
 import { copy, type Lang } from '../i18n';
-import { colors, radius, shadows } from '../theme';
+import { radius, shadows, tabularNums, useThemedStyles, type Palette } from '../theme';
 
 const BINARY_OPS = new Set(['÷', '×', '−', '+']);
 
@@ -99,8 +99,47 @@ const KEYS = [
   ['0', '00', '.', '='],
 ];
 
+const createStyles = (c: Palette, isDark: boolean) => ({
+  container: { padding: 14, gap: 12, paddingBottom: 108 },
+  flex: { flex: 1 },
+  display: {
+    backgroundColor: c.heroBg,
+    borderWidth: 1,
+    borderColor: c.heroBorder,
+    padding: 20,
+    borderRadius: radius.xl,
+    alignItems: 'flex-end' as const,
+    gap: 6,
+    ...shadows.md,
+  },
+  exprText: { color: c.heroText, fontSize: 30, fontWeight: '800' as const, ...tabularNums },
+  resultText: { color: c.heroGold, fontSize: 20, fontWeight: '900' as const, ...tabularNums },
+  pad: { gap: 8 },
+  keyRow: { flexDirection: 'row' as const, gap: 8 },
+  key: {
+    flex: 1,
+    paddingVertical: 16,
+    borderRadius: radius.md,
+    backgroundColor: c.surface,
+    borderWidth: 1,
+    borderColor: c.border,
+    alignItems: 'center' as const,
+    ...(isDark ? {} : shadows.sm),
+  },
+  keyOp: { backgroundColor: c.brandYellowSoft, borderColor: c.brandYellowDark },
+  keyClear: { backgroundColor: c.dangerSoft, borderColor: c.danger },
+  keyEq: { backgroundColor: c.brandYellow, borderColor: c.brandYellowDark },
+  keyPressed: { opacity: 0.78, transform: [{ scale: 0.97 }] },
+  keyText: { fontSize: 19, fontWeight: '800' as const, color: c.ink },
+  keyTextOp: { color: isDark ? c.brandYellow : '#0B1220', fontWeight: '900' as const },
+  keyTextClear: { color: c.danger, fontWeight: '900' as const },
+  keyTextEq: { color: '#0B1220', fontWeight: '900' as const, fontSize: 22 },
+  cardTitle: { fontSize: 14, fontWeight: '800' as const, color: c.ink },
+});
+
 export function CalculatorScreen({ lang = 'en' }: { lang?: Lang }) {
   const t = copy[lang];
+  const styles = useThemedStyles(createStyles);
   const [expr, setExpr] = useState('');
   const [bill, setBill] = useState('');
   const [cashGiven, setCashGiven] = useState('');
@@ -234,39 +273,3 @@ export function CalculatorScreen({ lang = 'en' }: { lang?: Lang }) {
     </ScrollView>
   );
 }
-
-const styles = StyleSheet.create({
-  container: { padding: 14, gap: 12, paddingBottom: 24 },
-  flex: { flex: 1 },
-  display: {
-    backgroundColor: colors.ink,
-    padding: 20,
-    borderRadius: radius.lg,
-    alignItems: 'flex-end',
-    gap: 6,
-    ...shadows.md,
-  },
-  exprText: { color: '#FFFFFF', fontSize: 30, fontWeight: '800' },
-  resultText: { color: colors.brandYellow, fontSize: 20, fontWeight: '900' },
-  pad: { gap: 8 },
-  keyRow: { flexDirection: 'row', gap: 8 },
-  key: {
-    flex: 1,
-    paddingVertical: 16,
-    borderRadius: radius.md,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    alignItems: 'center',
-    ...shadows.sm,
-  },
-  keyOp: { backgroundColor: colors.brandYellowSoft, borderColor: colors.brandYellowDark },
-  keyClear: { backgroundColor: colors.dangerSoft, borderColor: '#FECACA' },
-  keyEq: { backgroundColor: colors.brandYellow, borderColor: colors.brandYellowDark },
-  keyPressed: { opacity: 0.78, transform: [{ scale: 0.97 }] },
-  keyText: { fontSize: 19, fontWeight: '800', color: colors.ink },
-  keyTextOp: { color: colors.ink, fontWeight: '900' },
-  keyTextClear: { color: colors.danger, fontWeight: '900' },
-  keyTextEq: { color: colors.ink, fontWeight: '900', fontSize: 22 },
-  cardTitle: { fontSize: 14, fontWeight: '800', color: colors.ink },
-});

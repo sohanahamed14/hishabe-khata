@@ -15,8 +15,10 @@ import type {
   KhataSnapshot,
   ManualDue,
   PaymentMethod,
+  PaymentSplit,
   Product,
   Purchase,
+  Quotation,
   Sale,
   SaleItem,
   SaleReturn,
@@ -42,8 +44,26 @@ export interface RecordSaleInput {
   taxPercent?: number;
   paidAmount: number;
   paymentMethod: PaymentMethod;
+  paymentSplits?: PaymentSplit[];
   customerName?: string;
   customerPhone?: string;
+}
+
+export interface CreateQuotationInput {
+  items: CartLineInput[];
+  discount: number;
+  taxPercent?: number;
+  customerName?: string;
+  customerPhone?: string;
+  validUntil?: string;
+  note?: string;
+}
+
+export interface ConvertQuotationInput {
+  quotationId: string;
+  paidAmount: number;
+  paymentMethod: PaymentMethod;
+  paymentSplits?: PaymentSplit[];
 }
 
 export interface QuickSaleInput {
@@ -179,6 +199,7 @@ export interface AddContactInput {
   phone: string;
   type: ContactType;
   address?: string;
+  creditLimit?: number;
 }
 
 export interface UpdateContactInput {
@@ -186,6 +207,7 @@ export interface UpdateContactInput {
   name: string;
   phone: string;
   address?: string;
+  creditLimit?: number;
 }
 
 export interface RestockInput {
@@ -362,6 +384,7 @@ function normalizeSnapshot(raw: KhataSnapshot): KhataSnapshot {
     walletTransfers: cleanRecords<WalletTransfer>(r.walletTransfers),
     stockLogs: cleanRecords<StockLog>(r.stockLogs),
     heldCarts: cleanRecords<HeldCart>(r.heldCarts),
+    quotations: cleanRecords<Quotation>(r.quotations),
     emiPlans: cleanRecords<EmiPlan>(r.emiPlans),
     staff: cleanRecords<StaffMember>(r.staff),
     trash: cleanRecords<TrashItem>(r.trash),
@@ -380,6 +403,36 @@ function cleanOptionalText(val?: string): string | undefined {
 
 function cleanOptionalMonths(val?: number): number | undefined {
   return typeof val === 'number' && Number.isFinite(val) && val > 0 ? Math.floor(val) : undefined;
+}
+
+function normalizePaymentSplits(
+  rawSplits: PaymentSplit[] | undefined,
+  totalAmount: number
+): { splits: PaymentSplit[]; paidAmount: number; primaryMethod: PaymentMethod } {
+  const map = new Map<PaymentMethod, number>();
+  for (const sp of rawSplits ?? []) {
+    if (!Number.isFinite(sp.amount) || sp.amount <= 0) {
+      throw new Error('Split payment amount must be greater than zero.');
+    }
+    const amt = roundMoney(sp.amount);
+    if (amt <= 0) throw new Error('Split payment amount must be greater than zero.');
+    const m = cleanMethod(sp.method);
+    map.set(m, roundMoney((map.get(m) ?? 0) + amt));
+  }
+  const splits = [...map.entries()].map(([method, amount]) => ({ method, amount }));
+  const paidAmount = roundMoney(splits.reduce((s, sp) => s + sp.amount, 0));
+  if (paidAmount < 0 || paidAmount > totalAmount) {
+    throw new Error('Paid amount must be between 0 and the total.');
+  }
+  let primaryMethod: PaymentMethod = 'cash';
+  let maxAmt = -1;
+  for (const sp of splits) {
+    if (sp.amount > maxAmt) {
+      maxAmt = sp.amount;
+      primaryMethod = sp.method;
+    }
+  }
+  return { splits, paidAmount, primaryMethod };
 }
 
 export function createKhataUseCases(repo: KhataRepository) {
@@ -453,9 +506,21 @@ export function createKhataUseCases(repo: KhataRepository) {
         const taxPercent = rawTax;
         const taxAmount = roundMoney((afterDiscount * taxPercent) / 100);
         const totalAmount = roundMoney(afterDiscount + taxAmount);
-        const paidAmount = roundMoney(input.paidAmount);
-        if (paidAmount < 0 || paidAmount > totalAmount) {
-          throw new Error('Paid amount must be between 0 and the total.');
+
+        let paidAmount: number;
+        let paymentMethod: PaymentMethod;
+        let paymentSplits: PaymentSplit[] | undefined;
+        if (input.paymentSplits && input.paymentSplits.length > 0) {
+          const norm = normalizePaymentSplits(input.paymentSplits, totalAmount);
+          paidAmount = norm.paidAmount;
+          paymentMethod = norm.primaryMethod;
+          paymentSplits = norm.splits.length > 1 ? norm.splits : undefined;
+        } else {
+          paidAmount = roundMoney(input.paidAmount);
+          if (paidAmount < 0 || paidAmount > totalAmount) {
+            throw new Error('Paid amount must be between 0 and the total.');
+          }
+          paymentMethod = cleanMethod(input.paymentMethod);
         }
         const dueAmount = roundMoney(totalAmount - paidAmount);
 
@@ -480,7 +545,8 @@ export function createKhataUseCases(repo: KhataRepository) {
           totalAmount,
           paidAmount,
           dueAmount,
-          paymentMethod: input.paymentMethod,
+          paymentMethod,
+          paymentSplits,
           customerName,
           customerPhone,
           voided: false,
@@ -1615,6 +1681,214 @@ export function createKhataUseCases(repo: KhataRepository) {
       });
     },
 
+    createQuotation(input: CreateQuotationInput): Promise<KhataSnapshot> {
+      return mutate(async () => {
+        if (input.items.length === 0) throw new Error('Add at least one item to quote.');
+        if (!isNonNeg(input.discount)) throw new Error('Discount must be a valid non-negative number.');
+        const rawTax = input.taxPercent ?? 0;
+        if (!Number.isFinite(rawTax) || rawTax < 0 || rawTax > 100) {
+          throw new Error('VAT/Tax percentage must be between 0 and 100.');
+        }
+        const validUntil = cleanOptionalDate(input.validUntil, 'Valid until date');
+
+        const qtyByProduct = new Map<string, number>();
+        const customPriceByProduct = new Map<string, number>();
+        for (const line of input.items) {
+          const q = roundQty(line.quantity);
+          if (!isPos(q)) throw new Error('Quantity must be greater than zero.');
+          if (line.unitPrice !== undefined) {
+            const p = roundMoney(line.unitPrice);
+            if (!isPos(p)) throw new Error('Item selling price must be greater than zero.');
+            customPriceByProduct.set(line.productId, p);
+          }
+          qtyByProduct.set(line.productId, roundQty((qtyByProduct.get(line.productId) ?? 0) + q));
+        }
+
+        const snapshot = await loadSnapshot();
+        const items: SaleItem[] = [];
+        for (const [productId, quantity] of qtyByProduct) {
+          const product = snapshot.products.find((p) => p.id === productId);
+          if (!product) throw new Error('Product not found.');
+          items.push({
+            productId,
+            productName: product.name,
+            unit: product.unit,
+            quantity,
+            unitPrice: customPriceByProduct.get(productId) ?? product.sellPrice,
+            unitCost: product.costPrice,
+          });
+        }
+
+        const subtotal = roundMoney(items.reduce((sum, i) => sum + i.unitPrice * i.quantity, 0));
+        const discount = roundMoney(input.discount);
+        if (discount > subtotal) throw new Error('Discount cannot exceed the subtotal.');
+
+        const afterDiscount = roundMoney(subtotal - discount);
+        const taxAmount = roundMoney((afterDiscount * rawTax) / 100);
+        const totalAmount = roundMoney(afterDiscount + taxAmount);
+        const customerName = cleanOptionalText(input.customerName);
+        const customerPhone =
+          cleanOptionalText(input.customerPhone) ||
+          (customerName ? findPhone(snapshot, customerName, 'customer') : '') ||
+          undefined;
+
+        const quote: Quotation = {
+          id: makeId('qte'),
+          items,
+          subtotal,
+          discount,
+          taxPercent: rawTax > 0 ? rawTax : undefined,
+          taxAmount: taxAmount > 0 ? taxAmount : undefined,
+          totalAmount,
+          customerName,
+          customerPhone,
+          validUntil,
+          note: cleanOptionalText(input.note),
+          status: 'open',
+          createdAt: new Date().toISOString(),
+        };
+        const next: KhataSnapshot = {
+          ...snapshot,
+          quotations: [quote, ...(snapshot.quotations ?? [])],
+        };
+        await repo.save(next);
+        return next;
+      });
+    },
+
+    convertQuotationToSale(input: ConvertQuotationInput): Promise<KhataSnapshot> {
+      return mutate(async () => {
+        if (!Number.isFinite(input.paidAmount)) {
+          throw new Error('Paid amount must be a valid number.');
+        }
+        const snapshot = await loadSnapshot();
+        const quote = (snapshot.quotations ?? []).find((q) => q.id === input.quotationId);
+        if (!quote) throw new Error('Quotation not found.');
+        if (quote.status === 'converted') throw new Error('Quotation is already converted.');
+        if (quote.status === 'cancelled') throw new Error('Cannot convert a cancelled quotation.');
+
+        const qtyByProduct = new Map<string, number>();
+        for (const item of quote.items) {
+          qtyByProduct.set(item.productId, roundQty((qtyByProduct.get(item.productId) ?? 0) + item.quantity));
+        }
+
+        const saleItems: SaleItem[] = [];
+        for (const [productId, quantity] of qtyByProduct) {
+          const product = snapshot.products.find((p) => p.id === productId);
+          if (!product) throw new Error('One or more quoted products no longer exist.');
+          if (product.stock < quantity) {
+            throw new Error(`Insufficient stock for ${product.name} (left: ${product.stock}).`);
+          }
+          const quotedLine = quote.items.find((i) => i.productId === productId)!;
+          saleItems.push({
+            productId,
+            productName: product.name,
+            unit: product.unit ?? quotedLine.unit,
+            quantity,
+            unitPrice: quotedLine.unitPrice,
+            unitCost: product.costPrice,
+          });
+        }
+
+        let paidAmount: number;
+        let paymentMethod: PaymentMethod;
+        let paymentSplits: PaymentSplit[] | undefined;
+        if (input.paymentSplits && input.paymentSplits.length > 0) {
+          const norm = normalizePaymentSplits(input.paymentSplits, quote.totalAmount);
+          paidAmount = norm.paidAmount;
+          paymentMethod = norm.primaryMethod;
+          paymentSplits = norm.splits.length > 1 ? norm.splits : undefined;
+        } else {
+          paidAmount = roundMoney(input.paidAmount);
+          if (paidAmount < 0 || paidAmount > quote.totalAmount) {
+            throw new Error('Paid amount must be between 0 and the total.');
+          }
+          paymentMethod = cleanMethod(input.paymentMethod);
+        }
+
+        const dueAmount = roundMoney(quote.totalAmount - paidAmount);
+        const customerName = quote.customerName?.trim() || undefined;
+        if (dueAmount > 0 && !customerName) {
+          throw new Error('Customer name is required when an amount is due.');
+        }
+
+        const now = new Date().toISOString();
+        const customerPhone =
+          quote.customerPhone?.trim() ||
+          (customerName ? findPhone(snapshot, customerName, 'customer') : '') ||
+          undefined;
+
+        const sale: Sale = {
+          id: makeId('sale'),
+          items: saleItems,
+          subtotal: quote.subtotal,
+          discount: quote.discount,
+          taxPercent: quote.taxPercent,
+          taxAmount: quote.taxAmount,
+          totalAmount: quote.totalAmount,
+          paidAmount,
+          dueAmount,
+          paymentMethod,
+          paymentSplits,
+          customerName,
+          customerPhone,
+          voided: false,
+          createdAt: now,
+        };
+
+        const products = snapshot.products.map((p) => {
+          const sold = qtyByProduct.get(p.id);
+          return sold ? { ...p, stock: Math.max(0, roundQty(p.stock - sold)) } : p;
+        });
+        const dues =
+          dueAmount > 0 && customerName
+            ? addToDue(snapshot.dues, customerName, customerPhone ?? '', 'customer', dueAmount, now)
+            : snapshot.dues;
+        const quotations = (snapshot.quotations ?? []).map((q) =>
+          q.id === quote.id ? { ...q, status: 'converted' as const, convertedSaleId: sale.id } : q
+        );
+
+        const next: KhataSnapshot = {
+          ...snapshot,
+          products,
+          dues,
+          quotations,
+          sales: [sale, ...snapshot.sales],
+        };
+        await repo.save(next);
+        return next;
+      });
+    },
+
+    cancelQuotation(quotationId: string): Promise<KhataSnapshot> {
+      return mutate(async () => {
+        const snapshot = await loadSnapshot();
+        const quote = (snapshot.quotations ?? []).find((q) => q.id === quotationId);
+        if (!quote) throw new Error('Quotation not found.');
+        if (quote.status === 'converted') {
+          throw new Error('Cannot cancel an already converted quotation.');
+        }
+        const quotations = (snapshot.quotations ?? []).map((q) =>
+          q.id === quotationId ? { ...q, status: 'cancelled' as const } : q
+        );
+        const next: KhataSnapshot = { ...snapshot, quotations };
+        await repo.save(next);
+        return next;
+      });
+    },
+
+    deleteQuotation(quotationId: string): Promise<KhataSnapshot> {
+      return mutate(async () => {
+        const snapshot = await loadSnapshot();
+        const next: KhataSnapshot = {
+          ...snapshot,
+          quotations: (snapshot.quotations ?? []).filter((q) => q.id !== quotationId),
+        };
+        await repo.save(next);
+        return next;
+      });
+    },
+
     addStaff(input: AddStaffInput): Promise<KhataSnapshot> {
       return mutate(async () => {
         const name = input.name.trim();
@@ -1752,12 +2026,20 @@ export function createKhataUseCases(repo: KhataRepository) {
         if (snapshot.contacts.some((c) => c.type === input.type && sameName(c.name, name))) {
           throw new Error(`A ${input.type} named "${name}" already exists.`);
         }
+        if (input.creditLimit !== undefined && !isNonNeg(input.creditLimit)) {
+          throw new Error('Credit limit cannot be negative.');
+        }
+        const creditLimit =
+          input.creditLimit !== undefined && input.creditLimit > 0
+            ? roundMoney(input.creditLimit)
+            : undefined;
         const contact: Contact = {
           id: makeId('cnt'),
           name,
           phone,
           type: input.type,
           address: input.address?.trim() || undefined,
+          creditLimit,
         };
         // Backfill missing phone numbers on existing dues and EMI plans for this party.
         const dues = snapshot.dues.map((d) =>
@@ -1797,10 +2079,19 @@ export function createKhataUseCases(repo: KhataRepository) {
           throw new Error(`A ${existing.type} named "${name}" already exists.`);
         }
 
+        if (input.creditLimit !== undefined && !isNonNeg(input.creditLimit)) {
+          throw new Error('Credit limit cannot be negative.');
+        }
+        const nextLimit =
+          input.creditLimit !== undefined
+            ? input.creditLimit > 0
+              ? roundMoney(input.creditLimit)
+              : undefined
+            : existing.creditLimit;
         const oldName = existing.name;
         const contacts = snapshot.contacts.map((c) =>
           c.id === existing.id
-            ? { ...c, name, phone, address: input.address?.trim() || undefined }
+            ? { ...c, name, phone, address: input.address?.trim() || undefined, creditLimit: nextLimit }
             : c
         );
         const renamedDues = snapshot.dues.map((d) =>

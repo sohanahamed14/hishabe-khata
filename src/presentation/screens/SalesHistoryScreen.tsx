@@ -1,5 +1,5 @@
 import React, { memo, useCallback, useMemo, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
 import type { ReturnSaleInput } from '../../application/useCases';
 import {
   buildReceiptText,
@@ -27,7 +27,7 @@ import {
 } from '../components/ui';
 import { confirmAction, parseNumberInput, shareText } from '../contactActions';
 import { copy, type Lang } from '../i18n';
-import { colors, radius, shadows } from '../theme';
+import { radius, shadows, tabularNums, useThemedStyles, type Palette } from '../theme';
 
 type SaleFilter = 'all' | 'paid' | 'due' | 'returned' | 'voided';
 const PAGE_SIZE = 25;
@@ -41,6 +41,44 @@ interface Props {
   onReturnSale: (input: ReturnSaleInput) => Promise<boolean>;
   onError: (msg: string) => void;
 }
+
+const createStyles = (c: Palette, isDark: boolean) => ({
+  container: { padding: 14, gap: 10, paddingBottom: 108 },
+  flex: { flex: 1 },
+  cardVoided: { opacity: 0.6 },
+  top: { flexDirection: 'row' as const, gap: 8, alignItems: 'center' as const },
+  title: { fontSize: 14, fontWeight: '800' as const, color: c.ink },
+  meta: { fontSize: 11, color: c.muted, marginTop: 2 },
+  strike: { textDecorationLine: 'line-through' as const },
+  amountCol: { alignItems: 'flex-end' as const, gap: 3 },
+  amount: { fontSize: 15, fontWeight: '900' as const, color: c.ink, ...tabularNums },
+  actions: { flexDirection: 'row' as const, gap: 6 },
+  hint: { fontSize: 12, color: c.muted },
+  label: { fontSize: 12, fontWeight: '700' as const, color: c.inkMuted },
+  retRow: {
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    gap: 8,
+    paddingVertical: 6,
+    borderBottomWidth: 1,
+    borderBottomColor: c.border,
+  },
+  retTitle: { fontSize: 13, fontWeight: '800' as const, color: c.ink },
+  retQtyInput: { width: 76, textAlign: 'center' as const },
+  refundSummary: {
+    backgroundColor: c.surfaceAlt,
+    borderRadius: radius.sm,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: c.border,
+    flexDirection: 'row' as const,
+    justifyContent: 'space-between' as const,
+    alignItems: 'center' as const,
+    ...(isDark ? {} : shadows.sm),
+  },
+  refundLabel: { fontSize: 13, fontWeight: '700' as const, color: c.inkMuted },
+  refundVal: { fontSize: 18, fontWeight: '900' as const, color: c.blue, ...tabularNums },
+});
 
 const SaleHistoryRow = memo(function SaleHistoryRow({
   sale,
@@ -67,6 +105,12 @@ const SaleHistoryRow = memo(function SaleHistoryRow({
   onReturn: (sale: Sale) => void;
   onVoid: (sale: Sale) => void;
 }) {
+  const styles = useThemedStyles(createStyles);
+  const methodTag =
+    sale.paymentSplits && sale.paymentSplits.length > 1
+      ? sale.paymentSplits.map((sp) => sp.method.toUpperCase()).join('+')
+      : sale.paymentMethod.toUpperCase();
+
   return (
     <Card style={sale.voided ? styles.cardVoided : undefined}>
       <View style={styles.top}>
@@ -75,8 +119,7 @@ const SaleHistoryRow = memo(function SaleHistoryRow({
             {describeSale(sale)}
           </Text>
           <Text style={styles.meta} numberOfLines={1}>
-            #{sale.id.slice(-6).toUpperCase()} • {formatDate(sale.createdAt)} •{' '}
-            {sale.paymentMethod.toUpperCase()}
+            #{sale.id.slice(-6).toUpperCase()} • {formatDate(sale.createdAt)} • {methodTag}
             {sale.customerName ? ` • ${sale.customerName}` : ''}
           </Text>
         </View>
@@ -135,11 +178,11 @@ export function SalesHistoryScreen({
   onError,
 }: Props) {
   const t = copy[lang];
+  const styles = useThemedStyles(createStyles);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<SaleFilter>('all');
   const [limit, setLimit] = useState(PAGE_SIZE);
 
-  // Partial return modal state
   const [returningSale, setReturningSale] = useState<Sale | null>(null);
   const [returnQtyMap, setReturnQtyMap] = useState<Record<string, string>>({});
   const [refundMethod, setRefundMethod] = useState<PaymentMethod>('cash');
@@ -403,41 +446,3 @@ export function SalesHistoryScreen({
     </ScrollView>
   );
 }
-
-const styles = StyleSheet.create({
-  container: { padding: 14, gap: 10, paddingBottom: 28 },
-  flex: { flex: 1 },
-  cardVoided: { opacity: 0.6 },
-  top: { flexDirection: 'row', gap: 8, alignItems: 'center' },
-  title: { fontSize: 14, fontWeight: '800', color: colors.ink },
-  meta: { fontSize: 11, color: colors.muted, marginTop: 2 },
-  strike: { textDecorationLine: 'line-through' },
-  amountCol: { alignItems: 'flex-end', gap: 3 },
-  amount: { fontSize: 15, fontWeight: '900', color: colors.ink },
-  actions: { flexDirection: 'row', gap: 6 },
-  hint: { fontSize: 12, color: colors.muted },
-  label: { fontSize: 12, fontWeight: '700', color: colors.inkMuted },
-  retRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingVertical: 6,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.bg,
-  },
-  retTitle: { fontSize: 13, fontWeight: '800', color: colors.ink },
-  retQtyInput: { width: 76, textAlign: 'center' },
-  refundSummary: {
-    backgroundColor: colors.surfaceAlt,
-    borderRadius: radius.sm,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: colors.border,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    ...shadows.sm,
-  },
-  refundLabel: { fontSize: 13, fontWeight: '700', color: colors.inkMuted },
-  refundVal: { fontSize: 18, fontWeight: '900', color: colors.blue },
-});

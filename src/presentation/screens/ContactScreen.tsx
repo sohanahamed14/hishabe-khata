@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
 import type { AddContactInput, UpdateContactInput } from '../../application/useCases';
 import {
   buildPartyLedger,
@@ -20,9 +20,9 @@ import {
   SegmentedControl,
   SheetModal,
 } from '../components/ui';
-import { confirmAction, openCall, openWhatsApp, shareText } from '../contactActions';
+import { confirmAction, openCall, openWhatsApp, parseNumberInput, shareText } from '../contactActions';
 import { copy, type Lang } from '../i18n';
-import { colors, radius } from '../theme';
+import { radius, tabularNums, useThemedStyles, type Palette } from '../theme';
 
 const PAGE_SIZE = 25;
 
@@ -37,6 +37,29 @@ interface Props {
   onError: (message: string) => void;
 }
 
+const createStyles = (c: Palette) => ({
+  container: { padding: 14, gap: 10, paddingBottom: 108 },
+  flex: { flex: 1 },
+  topRow: { flexDirection: 'row' as const, justifyContent: 'space-between' as const, alignItems: 'center' as const, gap: 8 },
+  nameRow: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6, flexWrap: 'wrap' as const },
+  sideCol: { gap: 6, minWidth: 68 },
+  info: { flex: 1, gap: 2 },
+  name: { fontSize: 14, fontWeight: '800' as const, color: c.ink },
+  meta: { fontSize: 12, color: c.muted },
+  ledgerLink: { fontSize: 11, fontWeight: '800' as const, color: c.blue, marginTop: 2 },
+  callBtn: { backgroundColor: c.successSoft, paddingHorizontal: 12, paddingVertical: 7, borderRadius: radius.sm, alignItems: 'center' as const },
+  callText: { color: c.success, fontWeight: '800' as const, fontSize: 12 },
+  ledgerBox: { borderTopWidth: 1, borderTopColor: c.border, paddingTop: 10, gap: 8 },
+  ledgerTitle: { fontSize: 13, fontWeight: '800' as const, color: c.ink },
+  ledgerRow: { flexDirection: 'row' as const, alignItems: 'center' as const, justifyContent: 'space-between' as const, gap: 8 },
+  ledgerLabel: { fontSize: 12, fontWeight: '700' as const, color: c.ink },
+  ledgerAmt: { fontSize: 12, fontWeight: '800' as const, color: c.ink, ...tabularNums },
+  actionRow: { flexDirection: 'row' as const, gap: 8, marginTop: 4, alignItems: 'center' as const },
+  waBtn: { flex: 2, backgroundColor: c.successSoft, borderWidth: 1, borderColor: c.success, paddingVertical: 9, borderRadius: radius.sm, alignItems: 'center' as const },
+  waText: { color: c.success, fontWeight: '900' as const, fontSize: 12 },
+  shareFlex: { flex: 1 },
+});
+
 export function ContactScreen({
   lang,
   snapshot,
@@ -48,6 +71,7 @@ export function ContactScreen({
   onError,
 }: Props) {
   const t = copy[lang];
+  const styles = useThemedStyles(createStyles);
   const isSalesOnly = activeRole === 'sales';
   const [filter, setFilter] = useState<ContactType>('customer');
   const [query, setQuery] = useState('');
@@ -57,12 +81,14 @@ export function ContactScreen({
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [address, setAddress] = useState('');
+  const [creditLimit, setCreditLimit] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
   const [editing, setEditing] = useState<Contact | null>(null);
   const [editName, setEditName] = useState('');
   const [editPhone, setEditPhone] = useState('');
   const [editAddress, setEditAddress] = useState('');
+  const [editLimit, setEditLimit] = useState('');
 
   const dueMap = useMemo(() => {
     const map = new Map<string, number>();
@@ -74,14 +100,14 @@ export function ContactScreen({
   }, [snapshot.dues]);
 
   const { ofType, filtered } = useMemo(() => {
-    const byType = snapshot.contacts.filter((c) => c.type === filter);
+    const byType = snapshot.contacts.filter((ct) => ct.type === filter);
     const q = query.trim().toLowerCase();
     const list = q
       ? byType.filter(
-          (c) =>
-            c.name.toLowerCase().includes(q) ||
-            c.phone.toLowerCase().includes(q) ||
-            (c.address ?? '').toLowerCase().includes(q)
+          (ct) =>
+            ct.name.toLowerCase().includes(q) ||
+            ct.phone.toLowerCase().includes(q) ||
+            (ct.address ?? '').toLowerCase().includes(q)
         )
       : byType;
     return { ofType: byType, filtered: list };
@@ -93,11 +119,21 @@ export function ContactScreen({
     dueMap.get(`${contact.type}:${contact.name.trim().toLowerCase()}`) ?? 0;
 
   const handleAdd = async () => {
-    const ok = await onAddContact({ name, phone, type: filter, address });
+    let parsedLimit: number | undefined;
+    if (filter === 'customer' && creditLimit.trim() !== '') {
+      const n = parseNumberInput(creditLimit);
+      if (!Number.isFinite(n) || n < 0) {
+        onError('Enter a valid non-negative credit limit.');
+        return;
+      }
+      parsedLimit = n;
+    }
+    const ok = await onAddContact({ name, phone, type: filter, address, creditLimit: parsedLimit });
     if (ok) {
       setName('');
       setPhone('');
       setAddress('');
+      setCreditLimit('');
       setShowAdd(false);
     }
   };
@@ -107,15 +143,30 @@ export function ContactScreen({
     setEditName(contact.name);
     setEditPhone(contact.phone);
     setEditAddress(contact.address ?? '');
+    setEditLimit(contact.creditLimit ? String(contact.creditLimit) : '');
   };
 
   const handleSaveEdit = async () => {
     if (!editing) return;
+    let parsedLimit: number | undefined;
+    if (editing.type === 'customer') {
+      if (editLimit.trim() === '') {
+        parsedLimit = 0;
+      } else {
+        const n = parseNumberInput(editLimit);
+        if (!Number.isFinite(n) || n < 0) {
+          onError('Enter a valid non-negative credit limit.');
+          return;
+        }
+        parsedLimit = n;
+      }
+    }
     const ok = await onUpdateContact({
       id: editing.id,
       name: editName,
       phone: editPhone,
       address: editAddress,
+      creditLimit: parsedLimit,
     });
     if (ok) setEditing(null);
   };
@@ -174,6 +225,14 @@ export function ContactScreen({
             onChangeText={setPhone}
           />
           <Input placeholder="Address (optional)" value={address} onChangeText={setAddress} />
+          {filter === 'customer' && (
+            <Input
+              placeholder={t.creditLimit}
+              keyboardType="numeric"
+              value={creditLimit}
+              onChangeText={setCreditLimit}
+            />
+          )}
           <Button
             label={busy ? t.loading : `+ Save ${filter === 'customer' ? 'Customer' : 'Supplier'}`}
             disabled={busy}
@@ -202,6 +261,8 @@ export function ContactScreen({
       ) : (
         shown.map((contact) => {
           const due = dueOf(contact);
+          const overLimit =
+            contact.type === 'customer' && Boolean(contact.creditLimit && due > contact.creditLimit);
           const expanded = expandedId === contact.id;
           const ledger = expanded ? buildPartyLedger(snapshot, contact.name, contact.type) : null;
           const statementText = expanded
@@ -219,11 +280,18 @@ export function ContactScreen({
                     <Text style={styles.name} numberOfLines={1}>
                       {contact.name}
                     </Text>
-                    {due > 0 && <Badge label={`Due ${formatTaka(due)}`} tone="danger" />}
+                    {due > 0 && (
+                      <Badge
+                        label={`Due ${formatTaka(due)}`}
+                        tone={overLimit ? 'danger' : 'warning'}
+                      />
+                    )}
+                    {overLimit && <Badge label={t.overLimit} tone="danger" />}
                   </View>
                   <Text style={styles.meta} numberOfLines={1}>
                     {contact.phone}
                     {contact.address ? ` • ${contact.address}` : ''}
+                    {contact.creditLimit ? ` • Limit ${formatTaka(contact.creditLimit)}` : ''}
                   </Text>
                   <Text style={styles.ledgerLink}>
                     {expanded ? 'Hide Ledger ▲' : 'View Ledger Statement ▼'}
@@ -292,7 +360,7 @@ export function ContactScreen({
       <LoadMoreButton
         shown={shown.length}
         total={filtered.length}
-        onPress={() => setVisibleCount((c) => c + PAGE_SIZE)}
+        onPress={() => setVisibleCount((prev) => prev + PAGE_SIZE)}
       />
 
       <SheetModal
@@ -312,6 +380,14 @@ export function ContactScreen({
           value={editAddress}
           onChangeText={setEditAddress}
         />
+        {editing?.type === 'customer' && (
+          <Input
+            placeholder={t.creditLimit}
+            keyboardType="numeric"
+            value={editLimit}
+            onChangeText={setEditLimit}
+          />
+        )}
         <View style={styles.actionRow}>
           <Button
             label={busy ? t.loading : t.save}
@@ -333,26 +409,3 @@ export function ContactScreen({
     </ScrollView>
   );
 }
-
-const styles = StyleSheet.create({
-  container: { padding: 14, gap: 10, paddingBottom: 24 },
-  flex: { flex: 1 },
-  topRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
-  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
-  sideCol: { gap: 6, minWidth: 68 },
-  info: { flex: 1, gap: 2 },
-  name: { fontSize: 14, fontWeight: '800', color: colors.ink },
-  meta: { fontSize: 12, color: colors.muted },
-  ledgerLink: { fontSize: 11, fontWeight: '800', color: colors.blue, marginTop: 2 },
-  callBtn: { backgroundColor: colors.successSoft, paddingHorizontal: 12, paddingVertical: 7, borderRadius: radius.sm, alignItems: 'center' },
-  callText: { color: colors.success, fontWeight: '800', fontSize: 12 },
-  ledgerBox: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 10, gap: 8 },
-  ledgerTitle: { fontSize: 13, fontWeight: '800', color: colors.ink },
-  ledgerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  ledgerLabel: { fontSize: 12, fontWeight: '700', color: colors.ink },
-  ledgerAmt: { fontSize: 12, fontWeight: '800', color: colors.ink },
-  actionRow: { flexDirection: 'row', gap: 8, marginTop: 4, alignItems: 'center' },
-  waBtn: { flex: 2, backgroundColor: '#DCFCE7', borderWidth: 1, borderColor: '#86EFAC', paddingVertical: 9, borderRadius: radius.sm, alignItems: 'center' },
-  waText: { color: '#15803D', fontWeight: '900', fontSize: 12 },
-  shareFlex: { flex: 1 },
-});

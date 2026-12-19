@@ -1,5 +1,5 @@
 import React, { memo, useCallback, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
 import type {
   AddProductInput,
   AdjustStockInput,
@@ -29,7 +29,7 @@ import {
 } from '../components/ui';
 import { confirmAction, parseNumberInput, shareText } from '../contactActions';
 import { copy, type Lang } from '../i18n';
-import { colors, radius } from '../theme';
+import { radius, useTheme, useThemedStyles, type Palette } from '../theme';
 
 const UNITS = ['pcs', 'kg', 'g', 'L', 'pack', 'box', 'bag', 'dozen'];
 const DEFAULT_CATEGORIES = ['General', 'Grocery', 'Beverage', 'Personal Care', 'Medicine', 'Electronics'];
@@ -79,6 +79,7 @@ const ProductItemRow = memo(function ProductItemRow({
   adjustLabel: string;
   editLabel: string;
 }) {
+  const styles = useThemedStyles(createStyles);
   const low = isLowStock(product);
   const expiry = getExpiryStatus(product);
   const unitLabel = product.unit ?? 'pcs';
@@ -142,6 +143,8 @@ export function StockScreen({
   onDeleteProduct,
   onError,
 }: Props) {
+  const { colors: c } = useTheme();
+  const styles = useThemedStyles(createStyles);
   const t = copy[lang];
   const isSalesOnly = activeRole === 'sales';
   const reorderItems = useMemo(() => (!isSalesOnly ? buildReorderList(products) : []), [products, isSalesOnly]);
@@ -654,7 +657,7 @@ export function StockScreen({
                 </Text>
               </View>
               <View style={styles.logRight}>
-                <Text style={[styles.logDelta, { color: log.delta >= 0 ? colors.success : colors.danger }]}>
+                <Text style={[styles.logDelta, { color: log.delta >= 0 ? c.success : c.danger }]}>
                   {log.delta >= 0 ? '+' : ''}
                   {log.delta} {log.unit ?? 'pcs'}
                 </Text>
@@ -670,55 +673,55 @@ export function StockScreen({
   );
 }
 
-const styles = StyleSheet.create({
-  container: { padding: 14, gap: 10, paddingBottom: 28 },
-  flex: { flex: 1 },
-  row: { flexDirection: 'row', gap: 6 },
-  unitInput: { width: 82 },
-  chipStrip: { gap: 6, paddingVertical: 2 },
-  chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  miniChip: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: radius.pill, backgroundColor: colors.bg, borderWidth: 1, borderColor: colors.border },
-  miniChipActive: { backgroundColor: colors.brandYellowSoft, borderColor: colors.brandYellowDark },
-  miniChipText: { fontSize: 11, fontWeight: '700', color: colors.muted },
-  miniChipTextActive: { color: colors.ink, fontWeight: '900' },
-  unitChip: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: radius.xs, backgroundColor: colors.bg, borderWidth: 1, borderColor: colors.borderStrong },
-  unitChipActive: { backgroundColor: colors.ink, borderColor: colors.ink },
-  unitChipText: { fontSize: 11, fontWeight: '700', color: colors.ink },
-  unitChipTextActive: { color: colors.brandYellow, fontWeight: '900' },
-  filterChip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: radius.pill, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.borderStrong },
-  filterChipActive: { backgroundColor: colors.ink, borderColor: colors.ink },
-  filterChipText: { fontSize: 12, fontWeight: '700', color: colors.muted },
-  filterChipTextActive: { color: colors.brandYellow, fontWeight: '900' },
-  cardTitle: { fontSize: 14, fontWeight: '800', color: colors.ink },
-  itemTop: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  info: { flex: 1, gap: 4 },
-  name: { fontSize: 14, fontWeight: '800', color: colors.ink },
-  meta: { fontSize: 11, color: colors.muted },
-  badgeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 5 },
-  sideBtns: { gap: 5, alignItems: 'stretch' },
-  miniActionRow: { flexDirection: 'row', gap: 4 },
-  reorderCard: {
-    backgroundColor: colors.warningSoft,
-    padding: 12,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: '#FDE68A',
-    gap: 6,
-  },
-  reorderTitle: { fontSize: 13, fontWeight: '900', color: colors.ink },
-  reorderItem: { fontSize: 12, color: colors.ink },
-  reorderMore: { fontSize: 11, fontWeight: '700', color: colors.warning },
-  logRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.bg,
-    gap: 8,
-  },
-  logTitle: { fontSize: 13, fontWeight: '800', color: colors.ink },
-  logRight: { alignItems: 'flex-end' },
-  logDelta: { fontSize: 13, fontWeight: '900' },
-  logLoss: { fontSize: 10, fontWeight: '700', color: colors.danger },
-});
+const createStyles = (colors: Palette) => ({
+    container: { padding: 14, gap: 10, paddingBottom: 108 },
+    flex: { flex: 1 },
+    row: { flexDirection: 'row' as const, gap: 6 },
+    unitInput: { width: 82 },
+    chipStrip: { gap: 6, paddingVertical: 2 },
+    chipWrap: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: 6 },
+    miniChip: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: radius.pill, backgroundColor: colors.bg, borderWidth: 1, borderColor: colors.border },
+    miniChipActive: { backgroundColor: colors.brandYellowSoft, borderColor: colors.brandYellowDark },
+    miniChipText: { fontSize: 11, fontWeight: '700' as const, color: colors.muted },
+    miniChipTextActive: { color: colors.ink, fontWeight: '900' as const },
+    unitChip: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: radius.xs, backgroundColor: colors.bg, borderWidth: 1, borderColor: colors.borderStrong },
+    unitChipActive: { backgroundColor: colors.chipActiveBg, borderColor: colors.chipActiveBg },
+    unitChipText: { fontSize: 11, fontWeight: '700' as const, color: colors.ink },
+    unitChipTextActive: { color: colors.chipActiveFg, fontWeight: '900' as const },
+    filterChip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: radius.pill, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.borderStrong },
+    filterChipActive: { backgroundColor: colors.chipActiveBg, borderColor: colors.chipActiveBg },
+    filterChipText: { fontSize: 12, fontWeight: '700' as const, color: colors.muted },
+    filterChipTextActive: { color: colors.chipActiveFg, fontWeight: '900' as const },
+    cardTitle: { fontSize: 14, fontWeight: '800' as const, color: colors.ink },
+    itemTop: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 10 },
+    info: { flex: 1, gap: 4 },
+    name: { fontSize: 14, fontWeight: '800' as const, color: colors.ink },
+    meta: { fontSize: 11, color: colors.muted },
+    badgeRow: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: 5 },
+    sideBtns: { gap: 5, alignItems: 'stretch' as const },
+    miniActionRow: { flexDirection: 'row' as const, gap: 4 },
+    reorderCard: {
+      backgroundColor: colors.warningSoft,
+      padding: 12,
+      borderRadius: radius.md,
+      borderWidth: 1,
+      borderColor: colors.brandYellowDark,
+      gap: 6,
+    },
+    reorderTitle: { fontSize: 13, fontWeight: '900' as const, color: colors.ink },
+    reorderItem: { fontSize: 12, color: colors.ink },
+    reorderMore: { fontSize: 11, fontWeight: '700' as const, color: colors.warning },
+    logRow: {
+      flexDirection: 'row' as const,
+      alignItems: 'center' as const,
+      justifyContent: 'space-between' as const,
+      paddingVertical: 8,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.border,
+      gap: 8,
+    },
+    logTitle: { fontSize: 13, fontWeight: '800' as const, color: colors.ink },
+    logRight: { alignItems: 'flex-end' as const },
+    logDelta: { fontSize: 13, fontWeight: '900' as const },
+    logLoss: { fontSize: 10, fontWeight: '700' as const, color: colors.danger },
+  });

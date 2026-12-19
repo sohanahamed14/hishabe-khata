@@ -10,8 +10,8 @@ import {
   Pressable,
   SafeAreaView,
   StatusBar as RNStatusBar,
-  StyleSheet,
   Text,
+  useColorScheme,
   View,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
@@ -24,6 +24,8 @@ import { FirebaseAuthGateway } from './src/infrastructure/auth/firebaseAuthGatew
 import { isFirebaseConfigured } from './src/infrastructure/auth/firebaseConfig';
 import { LocalDemoAuthGateway } from './src/infrastructure/auth/localDemoAuthGateway';
 import { createEmptySnapshot, createSeedSnapshot } from './src/infrastructure/seed';
+import { GlobalSearchModal } from './src/presentation/components/GlobalSearchModal';
+import { ErrorBoundary } from './src/presentation/components/ui';
 import { copy, type Lang } from './src/presentation/i18n';
 import { AuthScreen } from './src/presentation/screens/AuthScreen';
 import { BuyScreen } from './src/presentation/screens/BuyScreen';
@@ -36,6 +38,7 @@ import { ExpenseScreen } from './src/presentation/screens/ExpenseScreen';
 import { HomeScreen, type ScreenKey } from './src/presentation/screens/HomeScreen';
 import { NotesScreen } from './src/presentation/screens/NotesScreen';
 import { PosScreen } from './src/presentation/screens/PosScreen';
+import { QuotesScreen } from './src/presentation/screens/QuotesScreen';
 import { ReportScreen } from './src/presentation/screens/ReportScreen';
 import { SalesHistoryScreen } from './src/presentation/screens/SalesHistoryScreen';
 import { SettingsScreen } from './src/presentation/screens/SettingsScreen';
@@ -44,9 +47,18 @@ import { StockScreen } from './src/presentation/screens/StockScreen';
 import { TrashScreen } from './src/presentation/screens/TrashScreen';
 import { useAuth } from './src/presentation/state/useAuth';
 import { useKhata } from './src/presentation/state/useKhata';
-import { colors, radius, shadows } from './src/presentation/theme';
+import {
+  radius,
+  shadows,
+  ThemeProvider,
+  useTheme,
+  useThemedStyles,
+  type Palette,
+  type ThemeScheme,
+} from './src/presentation/theme';
 
 const LANG_STORAGE_KEY = 'hishabe_khata_lang_v1';
+const THEME_STORAGE_KEY = 'hishabe_khata_theme_v1';
 const OWNER_ONLY_SCREENS: ReadonlySet<ScreenKey> = new Set([
   'buy',
   'report',
@@ -54,11 +66,171 @@ const OWNER_ONLY_SCREENS: ReadonlySet<ScreenKey> = new Set([
   'trash',
 ]);
 
-export default function App() {
+const androidTopInset = Platform.OS === 'android' ? (RNStatusBar.currentHeight ?? 0) : 0;
+
+const createStyles = (c: Palette, isDark: boolean) => ({
+  loadingScreen: {
+    flex: 1,
+    backgroundColor: c.headerBg,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+    gap: 12,
+  },
+  loadingBadge: {
+    width: 68,
+    height: 68,
+    borderRadius: 22,
+    backgroundColor: c.heroGold,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+    ...shadows.lg,
+  },
+  loadingBrand: { color: '#0B1220', fontSize: 34, fontWeight: '900' as const },
+  loadingTitle: { color: c.heroText, fontSize: 22, fontWeight: '900' as const },
+  safe: { flex: 1, backgroundColor: c.headerBg, paddingTop: androidTopInset },
+  header: {
+    backgroundColor: c.headerBg,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    alignItems: 'center' as const,
+  },
+  headerInner: {
+    width: '100%' as const,
+    maxWidth: 760,
+    flexDirection: 'row' as const,
+    justifyContent: 'space-between' as const,
+    alignItems: 'center' as const,
+    gap: 8,
+  },
+  headerLeft: { flex: 1, flexDirection: 'row' as const, alignItems: 'center' as const, gap: 10, minWidth: 0 },
+  headerTextWrap: { flex: 1, minWidth: 0 },
+  brandMark: {
+    width: 36,
+    height: 36,
+    borderRadius: 11,
+    backgroundColor: c.heroGold,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+    ...shadows.sm,
+  },
+  brandMarkText: { fontSize: 19, fontWeight: '900' as const, color: '#0B1220' },
+  backBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: c.heroSurface,
+    borderWidth: 1,
+    borderColor: c.heroBorder,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+  },
+  backText: { fontSize: 18, fontWeight: '900' as const, color: c.heroText },
+  headerTitle: { color: c.headerText, fontSize: 17, fontWeight: '900' as const },
+  headerSub: { color: c.headerSub, fontSize: 11, fontWeight: '600' as const },
+  headerRight: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6 },
+  iconPill: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: c.heroSurface,
+    borderWidth: 1,
+    borderColor: c.heroBorder,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+  },
+  iconPillText: { color: c.heroText, fontSize: 14, fontWeight: '800' as const },
+  langPill: {
+    backgroundColor: c.heroGold,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    borderRadius: radius.pill,
+  },
+  langText: { color: '#0B1220', fontSize: 11, fontWeight: '900' as const },
+  settingsPill: {
+    backgroundColor: c.heroSurface,
+    borderWidth: 1,
+    borderColor: c.heroBorder,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    borderRadius: radius.pill,
+  },
+  settingsPillActive: { borderColor: c.heroGold },
+  settingsText: { color: c.heroText, fontSize: 11, fontWeight: '800' as const },
+  errorBanner: {
+    backgroundColor: c.dangerSoft,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    justifyContent: 'space-between' as const,
+    gap: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: c.danger,
+  },
+  errorText: { flex: 1, color: c.danger, fontWeight: '700' as const, fontSize: 12 },
+  noticeBanner: {
+    backgroundColor: c.successSoft,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    justifyContent: 'space-between' as const,
+    gap: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: c.success,
+  },
+  noticeText: { flex: 1, color: c.success, fontWeight: '700' as const, fontSize: 12 },
+  bannerDismiss: { color: c.danger, fontWeight: '900' as const, fontSize: 12 },
+  bannerDismissOk: { color: c.success, fontWeight: '900' as const, fontSize: 12 },
+  body: { flex: 1, backgroundColor: c.bg, alignItems: 'center' as const },
+  responsivePane: { flex: 1, width: '100%' as const, maxWidth: 760 },
+  bodyLoading: { flex: 1, alignItems: 'center' as const, justifyContent: 'center' as const },
+  dockOuter: {
+    position: 'absolute' as const,
+    left: 12,
+    right: 12,
+    bottom: Platform.OS === 'ios' ? 18 : 10,
+    alignItems: 'center' as const,
+    pointerEvents: 'box-none' as const,
+  },
+  tabBar: {
+    width: '100%' as const,
+    maxWidth: 736,
+    backgroundColor: isDark ? '#111827' : '#FFFFFF',
+    borderRadius: radius.xl + 4,
+    borderWidth: 1,
+    borderColor: isDark ? '#263349' : c.border,
+    flexDirection: 'row' as const,
+    paddingVertical: 6,
+    paddingHorizontal: 8,
+    gap: 4,
+    alignItems: 'center' as const,
+    ...shadows.lg,
+  },
+  tabItem: { flex: 1, paddingVertical: 6, borderRadius: radius.md, alignItems: 'center' as const, gap: 1 },
+  tabItemActive: { backgroundColor: c.brandYellowSoft },
+  tabHighlight: {
+    backgroundColor: c.accent,
+    borderRadius: radius.lg,
+    paddingVertical: 8,
+    ...shadows.md,
+  },
+  tabGlyph: { fontSize: 15, fontWeight: '800' as const, color: c.muted, lineHeight: 18 },
+  tabGlyphActive: { color: isDark ? c.brandYellow : c.ink },
+  tabHighlightGlyph: { color: c.accentFg, fontSize: 18, fontWeight: '900' as const },
+  tabLabel: { fontSize: 10, fontWeight: '700' as const, color: c.muted },
+  tabLabelActive: { color: isDark ? c.brandYellow : c.ink, fontWeight: '900' as const },
+  tabHighlightText: { color: c.accentFg, fontWeight: '900' as const, fontSize: 10 },
+});
+
+function AppContent() {
+  const { scheme, toggleTheme, colors: c } = useTheme();
+  const styles = useThemedStyles(createStyles);
   const [screen, setScreen] = useState<ScreenKey>('home');
   const [lang, setLang] = useState<Lang>('en');
   const [guestMode, setGuestMode] = useState(false);
   const [activeRole, setActiveRole] = useState<StaffRole>('owner');
+  const [searchOpen, setSearchOpen] = useState(false);
   const t = copy[lang];
 
   const authUseCases = useMemo(() => {
@@ -135,6 +307,10 @@ export default function App() {
   useEffect(() => {
     if (!isSignedInOrGuest) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (searchOpen) {
+        setSearchOpen(false);
+        return true;
+      }
       if (screen === 'trash') {
         navigateTo('settings');
         return true;
@@ -146,17 +322,17 @@ export default function App() {
       return false;
     });
     return () => sub.remove();
-  }, [screen, isSignedInOrGuest, navigateTo]);
+  }, [screen, searchOpen, isSignedInOrGuest, navigateTo]);
 
   if (auth.loading) {
     return (
       <SafeAreaView style={styles.loadingScreen}>
-        <StatusBar style="dark" />
+        <StatusBar style="light" />
         <View style={styles.loadingBadge}>
           <Text style={styles.loadingBrand}>৳</Text>
         </View>
         <Text style={styles.loadingTitle}>{t.appName}</Text>
-        <ActivityIndicator size="small" color={colors.ink} />
+        <ActivityIndicator size="small" color={c.heroGold} />
       </SafeAreaView>
     );
   }
@@ -164,7 +340,7 @@ export default function App() {
   if (!auth.user && !guestMode) {
     return (
       <>
-        <StatusBar style="dark" />
+        <StatusBar style="light" />
         <AuthScreen
           lang={lang}
           onToggleLang={handleToggleLang}
@@ -232,13 +408,14 @@ export default function App() {
     report: t.report,
     calculator: t.calculator,
     notes: t.notes,
+    quotes: t.quotes,
     trash: t.trash,
     settings: t.settings,
   };
 
   return (
     <SafeAreaView style={styles.safe}>
-      <StatusBar style="dark" />
+      <StatusBar style="light" />
 
       <View style={styles.header}>
         <View style={styles.headerInner}>
@@ -268,6 +445,14 @@ export default function App() {
           </View>
 
           <View style={styles.headerRight}>
+            {snapshot && (
+              <Pressable style={styles.iconPill} onPress={() => setSearchOpen(true)}>
+                <Text style={styles.iconPillText}>⌕</Text>
+              </Pressable>
+            )}
+            <Pressable style={styles.iconPill} onPress={toggleTheme}>
+              <Text style={styles.iconPillText}>{scheme === 'dark' ? '☀' : '☾'}</Text>
+            </Pressable>
             <Pressable style={styles.langPill} onPress={handleToggleLang}>
               <Text style={styles.langText}>{lang === 'en' ? 'বাংলা' : 'EN'}</Text>
             </Pressable>
@@ -276,7 +461,7 @@ export default function App() {
                 style={[styles.settingsPill, screen === 'settings' && styles.settingsPillActive]}
                 onPress={() => navigateTo('settings')}
               >
-                <Text style={styles.settingsText}>{t.settings}</Text>
+                <Text style={styles.settingsText}>⚙</Text>
               </Pressable>
             )}
           </View>
@@ -303,7 +488,7 @@ export default function App() {
         <View style={styles.responsivePane}>
           {!snapshot && screen !== 'calculator' && (
             <View style={styles.bodyLoading}>
-              <ActivityIndicator size="large" color={colors.ink} />
+              <ActivityIndicator size="large" color={c.brandYellow} />
             </View>
           )}
           {snapshot && todaySummary && screen === 'home' && (
@@ -324,15 +509,30 @@ export default function App() {
               shop={snapshot.shop}
               products={snapshot.products}
               contacts={snapshot.contacts}
+              dues={snapshot.dues}
               heldCarts={snapshot.heldCarts ?? []}
               activeRole={activeRole}
               lastSale={khata.lastSale}
               busy={khata.busy}
               onRecordSale={khata.recordSale}
               onRecordQuickSale={khata.recordQuickSale}
+              onCreateQuotation={khata.createQuotation}
               onHoldCart={khata.holdCart}
               onDeleteHeldCart={khata.deleteHeldCart}
               onDismissReceipt={khata.dismissReceipt}
+              onError={khata.showError}
+            />
+          )}
+          {snapshot && screen === 'quotes' && (
+            <QuotesScreen
+              lang={lang}
+              shop={snapshot.shop}
+              quotations={snapshot.quotations ?? []}
+              activeRole={activeRole}
+              busy={khata.busy}
+              onConvertToSale={khata.convertQuotationToSale}
+              onCancel={khata.cancelQuotation}
+              onDelete={khata.deleteQuotation}
               onError={khata.showError}
             />
           )}
@@ -493,6 +693,8 @@ export default function App() {
               trashCount={snapshot.trash.length}
               authUser={auth.user}
               authMode={auth.mode}
+              themeScheme={scheme}
+              onToggleTheme={toggleTheme}
               busy={khata.busy}
               onSignOut={handleSignOut}
               onOpenAuth={() => {
@@ -511,7 +713,7 @@ export default function App() {
         </View>
       </KeyboardAvoidingView>
 
-      <View style={styles.tabBarOuter}>
+      <View style={styles.dockOuter}>
         <View style={styles.tabBar}>
           {bottomTabs.map((tab) => {
             const active = screen === tab.key;
@@ -549,145 +751,46 @@ export default function App() {
           })}
         </View>
       </View>
+
+      {snapshot && (
+        <GlobalSearchModal
+          visible={searchOpen}
+          lang={lang}
+          snapshot={snapshot}
+          activeRole={activeRole}
+          onClose={() => setSearchOpen(false)}
+          onNavigate={navigateTo}
+        />
+      )}
     </SafeAreaView>
   );
 }
 
-const androidTopInset = Platform.OS === 'android' ? (RNStatusBar.currentHeight ?? 0) : 0;
+export default function App() {
+  const systemScheme = useColorScheme();
+  const [scheme, setScheme] = useState<ThemeScheme>(systemScheme === 'dark' ? 'dark' : 'light');
 
-const styles = StyleSheet.create({
-  loadingScreen: {
-    flex: 1,
-    backgroundColor: colors.brandYellow,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 12,
-  },
-  loadingBadge: {
-    width: 64,
-    height: 64,
-    borderRadius: 20,
-    backgroundColor: colors.ink,
-    alignItems: 'center',
-    justifyContent: 'center',
-    ...shadows.md,
-  },
-  loadingBrand: { color: colors.brandYellow, fontSize: 32, fontWeight: '900' },
-  loadingTitle: { color: colors.ink, fontSize: 22, fontWeight: '900' },
-  safe: { flex: 1, backgroundColor: colors.brandYellow, paddingTop: androidTopInset },
-  header: {
-    backgroundColor: colors.brandYellow,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-    alignItems: 'center',
-  },
-  headerInner: {
-    width: '100%',
-    maxWidth: 760,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    gap: 8,
-  },
-  headerLeft: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, minWidth: 0 },
-  headerTextWrap: { flex: 1, minWidth: 0 },
-  brandMark: {
-    width: 36,
-    height: 36,
-    borderRadius: 11,
-    backgroundColor: colors.ink,
-    alignItems: 'center',
-    justifyContent: 'center',
-    ...shadows.sm,
-  },
-  brandMarkText: { fontSize: 19, fontWeight: '900', color: colors.brandYellow },
-  backBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: colors.surface,
-    alignItems: 'center',
-    justifyContent: 'center',
-    ...shadows.sm,
-  },
-  backText: { fontSize: 18, fontWeight: '900', color: colors.ink },
-  headerTitle: { color: colors.ink, fontSize: 18, fontWeight: '900' },
-  headerSub: { color: colors.inkMuted, fontSize: 11, fontWeight: '600' },
-  headerRight: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  langPill: {
-    backgroundColor: colors.ink,
-    paddingHorizontal: 11,
-    paddingVertical: 7,
-    borderRadius: radius.pill,
-  },
-  langText: { color: colors.brandYellow, fontSize: 11, fontWeight: '800' },
-  settingsPill: {
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    paddingHorizontal: 11,
-    paddingVertical: 6,
-    borderRadius: radius.pill,
-  },
-  settingsPillActive: { borderColor: colors.ink, backgroundColor: colors.brandYellowSoft },
-  settingsText: { color: colors.ink, fontSize: 11, fontWeight: '800' },
-  errorBanner: {
-    backgroundColor: colors.dangerSoft,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: '#FECACA',
-  },
-  errorText: { flex: 1, color: colors.danger, fontWeight: '700', fontSize: 12 },
-  noticeBanner: {
-    backgroundColor: colors.successSoft,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: '#BBF7D0',
-  },
-  noticeText: { flex: 1, color: colors.success, fontWeight: '700', fontSize: 12 },
-  bannerDismiss: { color: colors.danger, fontWeight: '900', fontSize: 12 },
-  bannerDismissOk: { color: colors.success, fontWeight: '900', fontSize: 12 },
-  body: { flex: 1, backgroundColor: colors.bg, alignItems: 'center' },
-  responsivePane: { flex: 1, width: '100%', maxWidth: 760 },
-  bodyLoading: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  tabBarOuter: {
-    backgroundColor: colors.surface,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-    alignItems: 'center',
-    ...shadows.md,
-  },
-  tabBar: {
-    width: '100%',
-    maxWidth: 760,
-    flexDirection: 'row',
-    paddingVertical: 6,
-    paddingHorizontal: 6,
-    gap: 4,
-    alignItems: 'center',
-  },
-  tabItem: { flex: 1, paddingVertical: 6, borderRadius: radius.md, alignItems: 'center', gap: 1 },
-  tabItemActive: { backgroundColor: colors.brandYellowSoft },
-  tabHighlight: {
-    backgroundColor: colors.ink,
-    borderRadius: radius.md + 2,
-    paddingVertical: 7,
-    ...shadows.sm,
-  },
-  tabGlyph: { fontSize: 15, fontWeight: '800', color: colors.muted, lineHeight: 18 },
-  tabGlyphActive: { color: colors.ink },
-  tabHighlightGlyph: { color: colors.brandYellow, fontSize: 18, fontWeight: '900' },
-  tabLabel: { fontSize: 10, fontWeight: '700', color: colors.muted },
-  tabLabelActive: { color: colors.ink, fontWeight: '900' },
-  tabHighlightText: { color: '#FFFFFF', fontWeight: '900', fontSize: 10 },
-});
+  useEffect(() => {
+    AsyncStorage.getItem(THEME_STORAGE_KEY)
+      .then((saved) => {
+        if (saved === 'light' || saved === 'dark') setScheme(saved);
+      })
+      .catch(() => {});
+  }, []);
+
+  const toggleTheme = useCallback(() => {
+    setScheme((prev) => {
+      const next: ThemeScheme = prev === 'dark' ? 'light' : 'dark';
+      void AsyncStorage.setItem(THEME_STORAGE_KEY, next).catch(() => {});
+      return next;
+    });
+  }, []);
+
+  return (
+    <ErrorBoundary>
+      <ThemeProvider scheme={scheme} toggleTheme={toggleTheme}>
+        <AppContent />
+      </ThemeProvider>
+    </ErrorBoundary>
+  );
+}

@@ -1,11 +1,11 @@
 import React, { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
 import type { AddNoteInput } from '../../application/useCases';
 import type { ShopNote } from '../../domain/types';
 import { Badge, Button, Card, EmptyState, Input, SectionHeader } from '../components/ui';
 import { confirmAction } from '../contactActions';
 import { copy, type Lang } from '../i18n';
-import { colors, radius } from '../theme';
+import { radius, useThemedStyles, type Palette } from '../theme';
 
 interface Props {
   lang: Lang;
@@ -24,6 +24,7 @@ export function NotesScreen({
   onToggleNote,
   onDeleteNote,
 }: Props) {
+  const styles = useThemedStyles(createStyles);
   const t = copy[lang];
   const [text, setText] = useState('');
   const [dueDate, setDueDate] = useState('');
@@ -126,6 +127,7 @@ function NoteRow({
   onToggle: () => void;
   onDelete: () => void;
 }) {
+  const styles = useThemedStyles(createStyles);
   return (
     <View style={[styles.noteCard, note.done && styles.noteDone]}>
       <Pressable style={styles.noteBody} onPress={onToggle}>
@@ -147,46 +149,46 @@ function NoteRow({
   );
 }
 
-const styles = StyleSheet.create({
-  container: { padding: 14, gap: 10, paddingBottom: 24 },
-  flex: { flex: 1 },
-  row: { flexDirection: 'row', gap: 8 },
-  priorityBtn: {
-    paddingHorizontal: 14,
-    borderRadius: radius.sm,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    backgroundColor: colors.surfaceAlt,
-    justifyContent: 'center',
-  },
-  priorityUrgent: { backgroundColor: colors.dangerSoft, borderColor: colors.danger },
-  priorityText: { fontSize: 12, fontWeight: '800', color: colors.muted },
-  priorityTextUrgent: { color: colors.danger },
-  noteCard: {
-    backgroundColor: colors.surface,
-    padding: 12,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  noteDone: { opacity: 0.65 },
-  noteBody: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 },
-  checkBox: {
-    width: 24,
-    height: 24,
-    borderRadius: 6,
-    borderWidth: 2,
-    borderColor: colors.ink,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  checkBoxDone: { backgroundColor: colors.success, borderColor: colors.success },
-  checkMark: { color: '#FFFFFF', fontWeight: '900', fontSize: 13 },
-  noteText: { fontSize: 14, fontWeight: '700', color: colors.ink },
-  strike: { textDecorationLine: 'line-through', color: colors.muted },
-  metaRow: { flexDirection: 'row', gap: 6, marginTop: 4, alignItems: 'center' },
-  dueText: { fontSize: 11, color: colors.muted },
-});
+const createStyles = (colors: Palette) => ({
+    container: { padding: 14, gap: 10, paddingBottom: 108 },
+    flex: { flex: 1 },
+    row: { flexDirection: 'row' as const, gap: 8 },
+    priorityBtn: {
+      paddingHorizontal: 14,
+      borderRadius: radius.sm,
+      borderWidth: 1,
+      borderColor: colors.borderStrong,
+      backgroundColor: colors.surfaceAlt,
+      justifyContent: 'center' as const,
+    },
+    priorityUrgent: { backgroundColor: colors.dangerSoft, borderColor: colors.danger },
+    priorityText: { fontSize: 12, fontWeight: '800' as const, color: colors.muted },
+    priorityTextUrgent: { color: colors.danger },
+    noteCard: {
+      backgroundColor: colors.surface,
+      padding: 12,
+      borderRadius: radius.md,
+      borderWidth: 1,
+      borderColor: colors.border,
+      flexDirection: 'row' as const,
+      alignItems: 'center' as const,
+      gap: 8,
+    },
+    noteDone: { opacity: 0.65 },
+    noteBody: { flex: 1, flexDirection: 'row' as const, alignItems: 'center' as const, gap: 10 },
+    checkBox: {
+      width: 24,
+      height: 24,
+      borderRadius: 6,
+      borderWidth: 2,
+      borderColor: colors.ink,
+      alignItems: 'center' as const,
+      justifyContent: 'center' as const,
+    },
+    checkBoxDone: { backgroundColor: colors.success, borderColor: colors.success },
+    checkMark: { color: '#FFFFFF', fontWeight: '900' as const, fontSize: 13 },
+    noteText: { fontSize: 14, fontWeight: '700' as const, color: colors.ink },
+    strike: { textDecorationLine: 'line-through' as const, color: colors.muted },
+    metaRow: { flexDirection: 'row' as const, gap: 6, marginTop: 4, alignItems: 'center' as const },
+    dueText: { fontSize: 11, color: colors.muted },
+  });

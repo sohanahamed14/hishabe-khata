@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
 import type { AddStaffInput, UpdateStaffInput } from '../../application/useCases';
 import { formatTaka, toLocalDateKey } from '../../domain/calculations';
 import type { Expense, PaymentMethod, StaffMember, StaffRole } from '../../domain/types';
@@ -16,7 +16,7 @@ import {
 } from '../components/ui';
 import { confirmAction, parseNumberInput } from '../contactActions';
 import { copy, type Lang } from '../i18n';
-import { colors, radius } from '../theme';
+import { radius, useThemedStyles, type Palette } from '../theme';
 
 interface Props {
   lang: Lang;
@@ -53,6 +53,7 @@ export function StaffScreen({
   onPaySalary,
   onError,
 }: Props) {
+  const styles = useThemedStyles(createStyles);
   const t = copy[lang];
   const [pinInput, setPinInput] = useState('');
   const [newPin, setNewPin] = useState('');
@@ -395,30 +396,30 @@ export function StaffScreen({
   );
 }
 
-const styles = StyleSheet.create({
-  container: { padding: 14, gap: 10, paddingBottom: 24 },
-  flex: { flex: 1 },
-  row: { flexDirection: 'row', gap: 8, alignItems: 'center' },
-  rowTop: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  modeHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
-  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
-  cardTitle: { fontSize: 14, fontWeight: '800', color: colors.ink },
-  hint: { fontSize: 12, color: colors.muted },
-  warnBox: { backgroundColor: colors.warningSoft, padding: 9, borderRadius: radius.sm },
-  warnHint: { fontSize: 12, color: colors.warning, fontWeight: '700' },
-  inlineBtn: { minWidth: 96, paddingVertical: 10 },
-  walletCard: { padding: 11, gap: 6 },
-  memberName: { fontSize: 14, fontWeight: '800', color: colors.ink },
-  attBtn: {
-    flex: 1,
-    backgroundColor: colors.surfaceAlt,
-    paddingVertical: 9,
-    borderRadius: radius.sm,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-  },
-  attPresent: { backgroundColor: colors.successSoft, borderColor: colors.success },
-  attText: { fontSize: 12, fontWeight: '800', color: colors.ink },
-  attTextPresent: { color: colors.success },
-});
+const createStyles = (colors: Palette) => ({
+    container: { padding: 14, gap: 10, paddingBottom: 108 },
+    flex: { flex: 1 },
+    row: { flexDirection: 'row' as const, gap: 8, alignItems: 'center' as const },
+    rowTop: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 8 },
+    modeHeader: { flexDirection: 'row' as const, justifyContent: 'space-between' as const, alignItems: 'center' as const, gap: 8 },
+    nameRow: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6, flexWrap: 'wrap' as const },
+    cardTitle: { fontSize: 14, fontWeight: '800' as const, color: colors.ink },
+    hint: { fontSize: 12, color: colors.muted },
+    warnBox: { backgroundColor: colors.warningSoft, padding: 9, borderRadius: radius.sm },
+    warnHint: { fontSize: 12, color: colors.warning, fontWeight: '700' as const },
+    inlineBtn: { minWidth: 96, paddingVertical: 10 },
+    walletCard: { padding: 11, gap: 6 },
+    memberName: { fontSize: 14, fontWeight: '800' as const, color: colors.ink },
+    attBtn: {
+      flex: 1,
+      backgroundColor: colors.surfaceAlt,
+      paddingVertical: 9,
+      borderRadius: radius.sm,
+      alignItems: 'center' as const,
+      borderWidth: 1,
+      borderColor: colors.borderStrong,
+    },
+    attPresent: { backgroundColor: colors.successSoft, borderColor: colors.success },
+    attText: { fontSize: 12, fontWeight: '800' as const, color: colors.ink },
+    attTextPresent: { color: colors.success },
+  });

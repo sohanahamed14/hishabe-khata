@@ -8,6 +8,12 @@ export type Period = 'today' | 'week' | 'month' | 'all';
 export type StaffRole = 'owner' | 'manager' | 'sales';
 export type WalletBalances = Record<PaymentMethod, number>;
 export type StockAdjustReason = 'damage' | 'expired' | 'lost' | 'recount' | 'found' | 'restock' | 'return';
+export type QuotationStatus = 'open' | 'converted' | 'cancelled';
+
+export interface PaymentSplit {
+  method: PaymentMethod;
+  amount: number;
+}
 
 export interface ShopProfile {
   shopName: string;
@@ -54,9 +60,27 @@ export interface Sale {
   paidAmount: number;
   dueAmount: number;
   paymentMethod: PaymentMethod;
+  paymentSplits?: PaymentSplit[];
   customerName?: string;
   customerPhone?: string;
   voided: boolean;
+  createdAt: string;
+}
+
+export interface Quotation {
+  id: string;
+  items: SaleItem[];
+  subtotal: number;
+  discount: number;
+  taxPercent?: number;
+  taxAmount?: number;
+  totalAmount: number;
+  customerName?: string;
+  customerPhone?: string;
+  validUntil?: string;
+  note?: string;
+  status: QuotationStatus;
+  convertedSaleId?: string;
   createdAt: string;
 }
 
@@ -118,6 +142,7 @@ export interface Contact {
   phone: string;
   type: ContactType;
   address?: string;
+  creditLimit?: number;
 }
 
 export interface CashAdjustment {
@@ -271,6 +296,7 @@ export interface KhataSnapshot {
   walletTransfers?: WalletTransfer[];
   stockLogs?: StockLog[];
   heldCarts?: HeldCart[];
+  quotations?: Quotation[];
   emiPlans: EmiPlan[];
   staff: StaffMember[];
   trash: TrashItem[];
@@ -318,6 +344,29 @@ export interface DeadStockItem {
   stock: number;
   unit: string;
   tiedUpCapital: number;
+}
+
+export interface TopCustomer {
+  customerName: string;
+  ordersCount: number;
+  totalSpent: number;
+}
+
+export interface GrowthComparison {
+  todaySales: number;
+  yesterdaySales: number;
+  salesDeltaPct: number | null;
+  thisWeekSales: number;
+  prevWeekSales: number;
+  weekDeltaPct: number | null;
+}
+
+export interface GlobalSearchResults {
+  products: Product[];
+  contacts: Contact[];
+  dues: Due[];
+  sales: Sale[];
+  quotations: Quotation[];
 }
 
 export interface DashboardSummary {

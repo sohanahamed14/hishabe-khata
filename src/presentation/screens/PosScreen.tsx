@@ -1,12 +1,27 @@
 import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import type { HoldCartInput, QuickSaleInput, RecordSaleInput } from '../../application/useCases';
-import { buildReceiptText, formatDate, formatTaka, roundMoney, roundQty } from '../../domain/calculations';
+import { Pressable, ScrollView, Text, View } from 'react-native';
+import type {
+  CreateQuotationInput,
+  HoldCartInput,
+  QuickSaleInput,
+  RecordSaleInput,
+} from '../../application/useCases';
+import {
+  buildQuotationText,
+  buildReceiptText,
+  formatDate,
+  formatTaka,
+  roundMoney,
+  roundQty,
+} from '../../domain/calculations';
 import type {
   Contact,
+  Due,
   HeldCart,
   PaymentMethod,
+  PaymentSplit,
   Product,
+  Quotation,
   Sale,
   ShopProfile,
   StaffRole,
@@ -26,19 +41,21 @@ import {
 } from '../components/ui';
 import { openWhatsApp, parseNumberInput, shareText } from '../contactActions';
 import { copy, type Lang } from '../i18n';
-import { colors, radius, shadows } from '../theme';
+import { radius, shadows, tabularNums, useThemedStyles, type Palette } from '../theme';
 
 interface Props {
   lang: Lang;
   shop: ShopProfile;
   products: Product[];
   contacts: Contact[];
+  dues: Due[];
   heldCarts: HeldCart[];
   activeRole?: StaffRole;
   lastSale: Sale | null;
   busy?: boolean;
   onRecordSale: (input: RecordSaleInput) => Promise<boolean>;
   onRecordQuickSale: (input: QuickSaleInput) => Promise<boolean>;
+  onCreateQuotation: (input: CreateQuotationInput) => Promise<boolean>;
   onHoldCart: (input: HoldCartInput) => Promise<boolean>;
   onDeleteHeldCart: (cartId: string) => Promise<boolean>;
   onDismissReceipt: () => void;
@@ -72,6 +89,137 @@ function buildQuickTenders(total: number): number[] {
   return [...candidates].sort((a, b) => a - b).slice(0, 3);
 }
 
+const createStyles = (c: Palette, isDark: boolean) => ({
+  container: { padding: 14, gap: 10, paddingBottom: 108 },
+  flex: { flex: 1 },
+  row: { flexDirection: 'row' as const, gap: 8, alignItems: 'center' as const },
+  nameRow: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6 },
+  cardTitle: { fontSize: 14, fontWeight: '800' as const, color: c.ink },
+  label: { fontSize: 12, fontWeight: '700' as const, color: c.inkMuted },
+  chipStrip: { gap: 6, paddingVertical: 2 },
+  catChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: radius.pill,
+    backgroundColor: c.surface,
+    borderWidth: 1,
+    borderColor: c.borderStrong,
+  },
+  catChipActive: { backgroundColor: c.chipActiveBg, borderColor: c.chipActiveBg },
+  catChipText: { fontSize: 11, fontWeight: '700' as const, color: c.inkMuted },
+  catChipTextActive: { color: c.chipActiveFg, fontWeight: '900' as const },
+  productCard: {
+    backgroundColor: c.surface,
+    padding: 12,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: c.border,
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    gap: 10,
+    ...(isDark ? {} : shadows.sm),
+  },
+  productSelected: { borderColor: c.brandYellowDark, backgroundColor: c.brandYellowSoft },
+  productOut: { opacity: 0.45 },
+  pressed: { opacity: 0.85 },
+  productName: { fontSize: 14, fontWeight: '700' as const, color: c.ink, flexShrink: 1 },
+  productMeta: { fontSize: 11, color: c.muted, marginTop: 2 },
+  price: { fontSize: 15, fontWeight: '900' as const, color: c.ink, ...tabularNums },
+  addPill: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    backgroundColor: c.brandYellow,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+  },
+  addPillOut: { backgroundColor: c.border },
+  addPillText: { fontSize: 19, fontWeight: '900' as const, color: '#0B1220' },
+  cartCard: { borderColor: c.brandYellowDark, borderWidth: 1.5 },
+  cartHeader: { flexDirection: 'row' as const, justifyContent: 'space-between' as const, alignItems: 'center' as const, gap: 6 },
+  cartActions: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 10 },
+  quoteText: { color: c.purple, fontSize: 12, fontWeight: '800' as const },
+  holdCartText: { color: c.blue, fontSize: 12, fontWeight: '800' as const },
+  clearCartText: { color: c.danger, fontSize: 12, fontWeight: '800' as const },
+  heldCard: { backgroundColor: c.blueSoft, borderColor: c.blue },
+  heldTitle: { fontSize: 12, fontWeight: '900' as const, color: c.blue },
+  heldRow: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 8 },
+  heldDelBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: c.dangerSoft,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+  },
+  heldDelText: { fontSize: 12, fontWeight: '900' as const, color: c.danger },
+  tenderRow: { flexDirection: 'row' as const, gap: 6, flexWrap: 'wrap' as const },
+  tenderChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: radius.pill,
+    backgroundColor: c.brandYellowSoft,
+    borderWidth: 1,
+    borderColor: c.brandYellowDark,
+  },
+  tenderText: { fontSize: 11, fontWeight: '800' as const, color: isDark ? c.brandYellow : '#0B1220' },
+  splitToggle: {
+    alignSelf: 'flex-start' as const,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: c.borderStrong,
+    backgroundColor: c.surfaceAlt,
+  },
+  splitToggleActive: { backgroundColor: c.chipActiveBg, borderColor: c.chipActiveBg },
+  splitToggleText: { fontSize: 11, fontWeight: '800' as const, color: c.inkMuted },
+  splitToggleTextActive: { color: c.chipActiveFg },
+  splitBox: {
+    backgroundColor: c.surfaceAlt,
+    borderWidth: 1,
+    borderColor: c.border,
+    borderRadius: radius.sm,
+    padding: 10,
+    gap: 8,
+  },
+  cartRow: {
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    gap: 8,
+    paddingVertical: 4,
+    borderBottomWidth: 1,
+    borderBottomColor: c.border,
+  },
+  stepper: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 8 },
+  stepBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: radius.sm,
+    backgroundColor: c.surfaceAlt,
+    borderWidth: 1,
+    borderColor: c.borderStrong,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+  },
+  stepBtnText: { fontSize: 17, fontWeight: '900' as const, color: c.ink },
+  qtyVal: { fontSize: 14, fontWeight: '900' as const, color: c.ink, minWidth: 26, textAlign: 'center' as const, ...tabularNums },
+  totals: { borderTopWidth: 1, borderTopColor: c.border, paddingTop: 8, gap: 4 },
+  totalLine: { flexDirection: 'row' as const, justifyContent: 'space-between' as const },
+  totalLabel: { fontSize: 13, color: c.muted },
+  totalValue: { fontSize: 13, color: c.ink, fontWeight: '700' as const, ...tabularNums },
+  totalLabelStrong: { fontSize: 15, fontWeight: '900' as const, color: c.ink },
+  totalValueStrong: { fontSize: 18, fontWeight: '900' as const, color: c.success, ...tabularNums },
+  receiptPaper: {
+    backgroundColor: c.surfaceAlt,
+    borderWidth: 1,
+    borderColor: c.borderStrong,
+    borderRadius: radius.md,
+    padding: 14,
+  },
+  receiptText: { fontFamily: 'monospace', fontSize: 12, color: c.ink, lineHeight: 18 },
+});
+
 const ProductRow = memo(function ProductRow({
   product,
   inCartQty,
@@ -81,6 +229,7 @@ const ProductRow = memo(function ProductRow({
   inCartQty: number;
   onAdd: (product: Product) => void;
 }) {
+  const styles = useThemedStyles(createStyles);
   const out = product.stock <= 0;
   return (
     <Pressable
@@ -113,23 +262,36 @@ const ProductRow = memo(function ProductRow({
   );
 });
 
+function TotalLine({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
+  const styles = useThemedStyles(createStyles);
+  return (
+    <View style={styles.totalLine}>
+      <Text style={strong ? styles.totalLabelStrong : styles.totalLabel}>{label}</Text>
+      <Text style={strong ? styles.totalValueStrong : styles.totalValue}>{value}</Text>
+    </View>
+  );
+}
+
 export function PosScreen({
   lang,
   shop,
   products,
   contacts,
+  dues,
   heldCarts,
   activeRole = 'owner',
   lastSale,
   busy = false,
   onRecordSale,
   onRecordQuickSale,
+  onCreateQuotation,
   onHoldCart,
   onDeleteHeldCart,
   onDismissReceipt,
   onError,
 }: Props) {
   const t = copy[lang];
+  const styles = useThemedStyles(createStyles);
   const isSalesOnly = activeRole === 'sales';
   const [posMode, setPosMode] = useState<PosMode>('catalog');
   const [query, setQuery] = useState('');
@@ -140,13 +302,22 @@ export function PosScreen({
   const [taxRate, setTaxRate] = useState('');
   const [paid, setPaid] = useState('');
   const [method, setMethod] = useState<PaymentMethod>('cash');
+  const [splitEnabled, setSplitEnabled] = useState(false);
+  const [secondMethod, setSecondMethod] = useState<PaymentMethod>('bkash');
+  const [secondAmount, setSecondAmount] = useState('');
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
 
-  // Cart line edit (bargain price / exact qty) modal
+  // Cart line edit modal
   const [editingLineId, setEditingLineId] = useState<string | null>(null);
   const [editLineQty, setEditLineQty] = useState('');
   const [editLinePrice, setEditLinePrice] = useState('');
+
+  // Save Quotation modal
+  const [quoteModalOpen, setQuoteModalOpen] = useState(false);
+  const [quoteValidUntil, setQuoteValidUntil] = useState('');
+  const [quoteNote, setQuoteNote] = useState('');
+  const [savedQuotePreview, setSavedQuotePreview] = useState<Quotation | null>(null);
 
   // Quick Tally state
   const [quickAmount, setQuickAmount] = useState('');
@@ -249,13 +420,33 @@ export function PosScreen({
   const taxPct = Number.isFinite(rawTax) ? Math.max(0, Math.min(100, rawTax)) : 0;
   const taxAmt = roundMoney((afterDiscount * taxPct) / 100);
   const total = roundMoney(afterDiscount + taxAmt);
-  const rawPaid = paid.trim() === '' ? total : parseNumberInput(paid);
-  const paidValue = Number.isFinite(rawPaid)
-    ? roundMoney(Math.min(total, Math.max(0, rawPaid)))
-    : 0;
-  const changeBack = Number.isFinite(rawPaid) && rawPaid > total ? roundMoney(rawPaid - total) : 0;
+
+  const rawSecondPaid =
+    splitEnabled && secondAmount.trim() !== '' ? parseNumberInput(secondAmount) : 0;
+  const secondPaidClean =
+    Number.isFinite(rawSecondPaid) && rawSecondPaid > 0 ? roundMoney(rawSecondPaid) : 0;
+  const rawPaid = paid.trim() === '' ? Math.max(0, roundMoney(total - secondPaidClean)) : parseNumberInput(paid);
+  const combinedRawPaid = (Number.isFinite(rawPaid) ? Math.max(0, rawPaid) : 0) + secondPaidClean;
+  const paidValue = roundMoney(Math.min(total, combinedRawPaid));
+  const changeBack = combinedRawPaid > total ? roundMoney(combinedRawPaid - total) : 0;
   const due = roundMoney(total - paidValue);
   const quickTenders = useMemo(() => buildQuickTenders(total), [total]);
+
+  // Credit limit check for selected customer
+  const creditAlert = useMemo(() => {
+    const cname = customerName.trim().toLowerCase();
+    if (!cname || due <= 0) return null;
+    const ct = contacts.find(
+      (x) => x.type === 'customer' && x.name.trim().toLowerCase() === cname
+    );
+    if (!ct?.creditLimit || ct.creditLimit <= 0) return null;
+    const existingDue =
+      dues.find((d) => d.type === 'customer' && d.partyName.trim().toLowerCase() === cname)
+        ?.amount ?? 0;
+    const projected = roundMoney(existingDue + due);
+    if (projected <= ct.creditLimit) return null;
+    return { limit: ct.creditLimit, projected };
+  }, [customerName, due, contacts, dues]);
 
   const rawQAmt = quickAmount.trim() === '' ? 0 : parseNumberInput(quickAmount);
   const qAmt = Number.isFinite(rawQAmt) ? roundMoney(Math.max(0, rawQAmt)) : 0;
@@ -340,6 +531,17 @@ export function PosScreen({
     setEditingLineId(null);
   };
 
+  const handleToggleSplit = () => {
+    setSplitEnabled((prev) => {
+      const next = !prev;
+      if (next && secondMethod === method) {
+        setSecondMethod(method === 'cash' ? 'bkash' : 'cash');
+      }
+      if (!next) setSecondAmount('');
+      return next;
+    });
+  };
+
   const handleConfirm = async () => {
     if (discount.trim() !== '' && (!Number.isFinite(rawDiscount) || rawDiscount < 0)) {
       onError('Enter a valid non-negative discount.');
@@ -357,6 +559,28 @@ export function PosScreen({
       onError('Enter a valid paid amount.');
       return;
     }
+
+    let paymentSplits: PaymentSplit[] | undefined;
+    if (splitEnabled && secondAmount.trim() !== '') {
+      if (!Number.isFinite(rawSecondPaid) || rawSecondPaid <= 0) {
+        onError('Enter a valid 2nd wallet amount greater than zero.');
+        return;
+      }
+      if (secondMethod === method) {
+        onError('Pick two different wallets for split payment.');
+        return;
+      }
+      if (secondPaidClean > total) {
+        onError(`2nd wallet amount cannot exceed total (${formatTaka(total)}).`);
+        return;
+      }
+      const primaryPortion = roundMoney(Math.max(0, Math.min(rawPaid, total - secondPaidClean)));
+      const splits: PaymentSplit[] = [];
+      if (primaryPortion > 0) splits.push({ method, amount: primaryPortion });
+      splits.push({ method: secondMethod, amount: Math.min(secondPaidClean, total) });
+      paymentSplits = splits;
+    }
+
     const ok = await onRecordSale({
       items: cart.map((l) => ({
         productId: l.productId,
@@ -367,6 +591,7 @@ export function PosScreen({
       taxPercent: taxPct,
       paidAmount: paidValue,
       paymentMethod: method,
+      paymentSplits,
       customerName,
       customerPhone,
     });
@@ -375,9 +600,71 @@ export function PosScreen({
       setDiscount('');
       setTaxRate('');
       setPaid('');
+      setSplitEnabled(false);
+      setSecondAmount('');
       setCustomerName('');
       setCustomerPhone('');
       setQuery('');
+    }
+  };
+
+  const handleSaveQuote = async () => {
+    if (cart.length === 0) return;
+    const previewQuote: Quotation = {
+      id: `qte_${Date.now()}`,
+      items: cart.flatMap((l) => {
+        const p = productById.get(l.productId);
+        if (!p) return [];
+        return [
+          {
+            productId: p.id,
+            productName: p.name,
+            unit: p.unit,
+            quantity: l.qty,
+            unitPrice: l.customPrice ?? p.sellPrice,
+            unitCost: p.costPrice,
+          },
+        ];
+      }),
+      subtotal,
+      discount: discountValue,
+      taxPercent: taxPct > 0 ? taxPct : undefined,
+      taxAmount: taxAmt > 0 ? taxAmt : undefined,
+      totalAmount: total,
+      customerName: customerName.trim() || undefined,
+      customerPhone: customerPhone.trim() || undefined,
+      validUntil: quoteValidUntil.trim() || undefined,
+      note: quoteNote.trim() || undefined,
+      status: 'open',
+      createdAt: new Date().toISOString(),
+    };
+
+    const ok = await onCreateQuotation({
+      items: cart.map((l) => ({
+        productId: l.productId,
+        quantity: l.qty,
+        unitPrice: l.customPrice,
+      })),
+      discount: discountValue,
+      taxPercent: taxPct,
+      customerName,
+      customerPhone,
+      validUntil: quoteValidUntil,
+      note: quoteNote,
+    });
+    if (ok) {
+      setQuoteModalOpen(false);
+      setQuoteValidUntil('');
+      setQuoteNote('');
+      setCart([]);
+      setDiscount('');
+      setTaxRate('');
+      setPaid('');
+      setSplitEnabled(false);
+      setSecondAmount('');
+      setCustomerName('');
+      setCustomerPhone('');
+      setSavedQuotePreview(previewQuote);
     }
   };
 
@@ -428,6 +715,8 @@ export function PosScreen({
       setDiscount('');
       setTaxRate('');
       setPaid('');
+      setSplitEnabled(false);
+      setSecondAmount('');
       setCustomerName('');
       setCustomerPhone('');
     }
@@ -456,6 +745,7 @@ export function PosScreen({
   };
 
   const receiptText = lastSale ? buildReceiptText(lastSale, shop, lang) : '';
+  const quoteText = savedQuotePreview ? buildQuotationText(savedQuotePreview, shop, lang) : '';
 
   return (
     <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
@@ -522,10 +812,7 @@ export function PosScreen({
             <Badge label={`Return Change: ${formatTaka(qChangeBack)}`} tone="success" />
           )}
           {qDue > 0 && (
-            <Badge
-              label={`${formatTaka(qDue)} will be added to Due Book`}
-              tone="danger"
-            />
+            <Badge label={`${formatTaka(qDue)} will be added to Due Book`} tone="danger" />
           )}
 
           <ContactPicker
@@ -534,9 +821,9 @@ export function PosScreen({
             value={quickCustomer}
             placeholder={qDue > 0 ? 'Customer Name (required)' : 'Customer Name (opt)'}
             onChangeText={setQuickCustomer}
-            onSelect={(c) => {
-              setQuickCustomer(c.name);
-              setQuickPhone(c.phone);
+            onSelect={(ct) => {
+              setQuickCustomer(ct.name);
+              setQuickPhone(ct.phone);
             }}
           />
           <Input
@@ -665,6 +952,9 @@ export function PosScreen({
                   Cart ({cart.length}) • {formatTaka(total)}
                 </Text>
                 <View style={styles.cartActions}>
+                  <Pressable disabled={busy} onPress={() => setQuoteModalOpen(true)}>
+                    <Text style={styles.quoteText}>Quote</Text>
+                  </Pressable>
                   <Pressable disabled={busy} onPress={() => void handleHoldCart()}>
                     <Text style={styles.holdCartText}>{t.holdBill}</Text>
                   </Pressable>
@@ -679,7 +969,8 @@ export function PosScreen({
                 if (!product) return null;
                 const step = stepForUnit(product.unit);
                 const unitPrice = line.customPrice ?? product.sellPrice;
-                const bargained = line.customPrice !== undefined && line.customPrice !== product.sellPrice;
+                const bargained =
+                  line.customPrice !== undefined && line.customPrice !== product.sellPrice;
                 return (
                   <View key={line.productId} style={styles.cartRow}>
                     <Pressable style={styles.flex} onPress={() => openLineEdit(line, product)}>
@@ -733,16 +1024,44 @@ export function PosScreen({
                 />
                 <Input
                   style={styles.flex}
-                  placeholder={`Paid (${total})`}
+                  placeholder={`Paid (${Math.max(0, roundMoney(total - secondPaidClean))})`}
                   keyboardType="numeric"
                   value={paid}
                   onChangeText={setPaid}
                 />
               </View>
 
-              <MethodChips value={method} onChange={setMethod} />
+              <MethodChips
+                value={method}
+                onChange={(m) => {
+                  setMethod(m);
+                  if (secondMethod === m) setSecondMethod(m === 'cash' ? 'bkash' : 'cash');
+                }}
+              />
 
-              {total > 0 && (
+              <Pressable
+                style={[styles.splitToggle, splitEnabled && styles.splitToggleActive]}
+                onPress={handleToggleSplit}
+              >
+                <Text style={[styles.splitToggleText, splitEnabled && styles.splitToggleTextActive]}>
+                  {splitEnabled ? `✓ ${t.splitPayment}` : `+ ${t.splitPayment}`}
+                </Text>
+              </Pressable>
+
+              {splitEnabled && (
+                <View style={styles.splitBox}>
+                  <Text style={styles.label}>{t.secondWallet}</Text>
+                  <MethodChips value={secondMethod} exclude={method} onChange={setSecondMethod} />
+                  <Input
+                    placeholder={t.secondAmount}
+                    keyboardType="numeric"
+                    value={secondAmount}
+                    onChangeText={setSecondAmount}
+                  />
+                </View>
+              )}
+
+              {total > 0 && !splitEnabled && (
                 <View style={styles.tenderRow}>
                   <Pressable style={styles.tenderChip} onPress={() => setPaid('')}>
                     <Text style={styles.tenderText}>{t.exact}</Text>
@@ -763,8 +1082,11 @@ export function PosScreen({
                 <Badge label={`Return Change: ${formatTaka(changeBack)}`} tone="success" />
               )}
               {due > 0 && (
+                <Badge label={`${formatTaka(due)} will be added to Due Book`} tone="danger" />
+              )}
+              {creditAlert && (
                 <Badge
-                  label={`${formatTaka(due)} will be added to Due Book`}
+                  label={`${t.overLimit}: ${formatTaka(creditAlert.projected)} / ${formatTaka(creditAlert.limit)}`}
                   tone="danger"
                 />
               )}
@@ -775,9 +1097,9 @@ export function PosScreen({
                 value={customerName}
                 placeholder={due > 0 ? 'Customer Name (required)' : 'Customer Name (opt)'}
                 onChangeText={setCustomerName}
-                onSelect={(c) => {
-                  setCustomerName(c.name);
-                  setCustomerPhone(c.phone);
+                onSelect={(ct) => {
+                  setCustomerName(ct.name);
+                  setCustomerPhone(ct.phone);
                 }}
               />
               <Input
@@ -795,12 +1117,7 @@ export function PosScreen({
                 {taxAmt > 0 && (
                   <TotalLine label={`VAT/Tax (${taxPct}%)`} value={`+${formatTaka(taxAmt)}`} />
                 )}
-                {!isSalesOnly && (
-                  <TotalLine
-                    label={t.estProfit}
-                    value={formatTaka(estProfit)}
-                  />
-                )}
+                {!isSalesOnly && <TotalLine label={t.estProfit} value={formatTaka(estProfit)} />}
                 <TotalLine label="Total Bill" value={formatTaka(total)} strong />
               </View>
 
@@ -889,15 +1206,69 @@ export function PosScreen({
                 />
               </View>
               {belowCost && (
-                <Badge
-                  label={`Below cost price (${formatTaka(prod.costPrice)})`}
-                  tone="danger"
-                />
+                <Badge label={`Below cost price (${formatTaka(prod.costPrice)})`} tone="danger" />
               )}
               <Button label={t.save} onPress={saveLineEdit} />
             </>
           );
         })()}
+      </SheetModal>
+
+      <SheetModal
+        visible={quoteModalOpen}
+        title={t.saveQuote}
+        onClose={() => setQuoteModalOpen(false)}
+      >
+        <Text style={styles.productMeta}>
+          Saves this cart as a price estimate without reducing stock or creating a due.
+        </Text>
+        <Input
+          placeholder={t.validUntil}
+          value={quoteValidUntil}
+          onChangeText={setQuoteValidUntil}
+        />
+        <Input
+          placeholder="Note (optional, e.g. Delivery included)"
+          value={quoteNote}
+          onChangeText={setQuoteNote}
+        />
+        <Button
+          label={busy ? t.loading : `${t.saveQuote} (${formatTaka(total)})`}
+          disabled={busy}
+          onPress={() => void handleSaveQuote()}
+        />
+      </SheetModal>
+
+      <SheetModal
+        visible={Boolean(savedQuotePreview)}
+        title={`Quotation Saved ✓ ${savedQuotePreview ? formatTaka(savedQuotePreview.totalAmount) : ''}`}
+        onClose={() => setSavedQuotePreview(null)}
+      >
+        {savedQuotePreview && (
+          <>
+            <View style={styles.receiptPaper}>
+              <Text style={styles.receiptText}>{quoteText}</Text>
+            </View>
+            <View style={styles.row}>
+              <Button
+                style={styles.flex}
+                label="Share Quote"
+                onPress={() => void shareText(quoteText, onError)}
+              />
+              {savedQuotePreview.customerPhone ? (
+                <Button
+                  style={styles.flex}
+                  label="WhatsApp"
+                  tone="success"
+                  onPress={() =>
+                    void openWhatsApp(savedQuotePreview.customerPhone!, quoteText, onError)
+                  }
+                />
+              ) : null}
+            </View>
+            <Button label={t.close} tone="dark" onPress={() => setSavedQuotePreview(null)} />
+          </>
+        )}
       </SheetModal>
 
       <SheetModal
@@ -932,121 +1303,3 @@ export function PosScreen({
     </ScrollView>
   );
 }
-
-function TotalLine({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
-  return (
-    <View style={styles.totalLine}>
-      <Text style={strong ? styles.totalLabelStrong : styles.totalLabel}>{label}</Text>
-      <Text style={strong ? styles.totalValueStrong : styles.totalValue}>{value}</Text>
-    </View>
-  );
-}
-
-const styles = StyleSheet.create({
-  container: { padding: 14, gap: 10, paddingBottom: 28 },
-  flex: { flex: 1 },
-  row: { flexDirection: 'row', gap: 8 },
-  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  cardTitle: { fontSize: 14, fontWeight: '800', color: colors.ink },
-  chipStrip: { gap: 6, paddingVertical: 2 },
-  catChip: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: radius.pill,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-  },
-  catChipActive: { backgroundColor: colors.ink, borderColor: colors.ink },
-  catChipText: { fontSize: 11, fontWeight: '700', color: colors.inkMuted },
-  catChipTextActive: { color: colors.brandYellow, fontWeight: '900' },
-  productCard: {
-    backgroundColor: colors.surface,
-    padding: 12,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    ...shadows.sm,
-  },
-  productSelected: { borderColor: colors.brandYellowDark, backgroundColor: '#FFFBEB' },
-  productOut: { opacity: 0.45 },
-  pressed: { opacity: 0.85 },
-  productName: { fontSize: 14, fontWeight: '700', color: colors.ink, flexShrink: 1 },
-  productMeta: { fontSize: 11, color: colors.muted, marginTop: 2 },
-  price: { fontSize: 15, fontWeight: '900', color: colors.ink },
-  addPill: {
-    width: 32,
-    height: 32,
-    borderRadius: 10,
-    backgroundColor: colors.brandYellow,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  addPillOut: { backgroundColor: colors.border },
-  addPillText: { fontSize: 19, fontWeight: '900', color: colors.ink },
-  cartCard: { borderColor: colors.brandYellowDark, borderWidth: 1.5 },
-  cartHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  cartActions: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  holdCartText: { color: colors.blue, fontSize: 12, fontWeight: '800' },
-  clearCartText: { color: colors.danger, fontSize: 12, fontWeight: '800' },
-  heldCard: { backgroundColor: colors.blueSoft, borderColor: '#BFDBFE' },
-  heldTitle: { fontSize: 12, fontWeight: '900', color: colors.blue },
-  heldRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  heldDelBtn: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: colors.dangerSoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  heldDelText: { fontSize: 12, fontWeight: '900', color: colors.danger },
-  tenderRow: { flexDirection: 'row', gap: 6, flexWrap: 'wrap' },
-  tenderChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: radius.pill,
-    backgroundColor: colors.brandYellowSoft,
-    borderWidth: 1,
-    borderColor: colors.brandYellowDark,
-  },
-  tenderText: { fontSize: 11, fontWeight: '800', color: colors.ink },
-  cartRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingVertical: 4,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.bg,
-  },
-  stepper: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  stepBtn: {
-    width: 30,
-    height: 30,
-    borderRadius: radius.sm,
-    backgroundColor: colors.bg,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  stepBtnText: { fontSize: 17, fontWeight: '900', color: colors.ink },
-  qtyVal: { fontSize: 14, fontWeight: '900', color: colors.ink, minWidth: 26, textAlign: 'center' },
-  totals: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 8, gap: 4 },
-  totalLine: { flexDirection: 'row', justifyContent: 'space-between' },
-  totalLabel: { fontSize: 13, color: colors.muted },
-  totalValue: { fontSize: 13, color: colors.ink, fontWeight: '700' },
-  totalLabelStrong: { fontSize: 15, fontWeight: '900', color: colors.ink },
-  totalValueStrong: { fontSize: 18, fontWeight: '900', color: colors.success },
-  receiptPaper: {
-    backgroundColor: colors.surfaceAlt,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    borderRadius: radius.md,
-    padding: 14,
-  },
-  receiptText: { fontFamily: 'monospace', fontSize: 12, color: colors.ink, lineHeight: 18 },
-});
