@@ -307,7 +307,9 @@ export function EmiScreen({
                   ) : (
                     <Text style={styles.planRemain}>{formatTaka(remaining)}</Text>
                   )}
-                  <Button label={t.edit} tone="soft" compact onPress={() => openEdit(plan)} />
+                  {!isSalesOnly && (
+                    <Button label={t.edit} tone="soft" compact onPress={() => openEdit(plan)} />
+                  )}
                 </View>
               </View>
 

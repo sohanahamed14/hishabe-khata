@@ -86,12 +86,14 @@ const createStyles = (c: Palette) => ({
 
 const ExpenseRow = memo(function ExpenseRow({
   expense,
+  canEdit,
   canDelete,
   busy,
   onEdit,
   onDelete,
 }: {
   expense: Expense;
+  canEdit: boolean;
   canDelete: boolean;
   busy: boolean;
   onEdit: (exp: Expense) => void;
@@ -115,9 +117,11 @@ const ExpenseRow = memo(function ExpenseRow({
       <View style={styles.rightCol}>
         <Text style={styles.rowAmount}>-{formatTaka(expense.amount)}</Text>
         <View style={styles.actionRow}>
-          <Pressable style={styles.editBtn} disabled={busy} onPress={() => onEdit(expense)}>
-            <Text style={styles.editText}>Edit</Text>
-          </Pressable>
+          {canEdit && (
+            <Pressable style={styles.editBtn} disabled={busy} onPress={() => onEdit(expense)}>
+              <Text style={styles.editText}>Edit</Text>
+            </Pressable>
+          )}
           {canDelete && (
             <Pressable style={styles.trashBtn} disabled={busy} onPress={() => onDelete(expense.id)}>
               <Text style={styles.trashText}>Trash</Text>
@@ -344,6 +348,7 @@ export function ExpenseScreen({
           <ExpenseRow
             key={exp.id}
             expense={exp}
+            canEdit={!isSalesOnly}
             canDelete={!isSalesOnly}
             busy={busy}
             onEdit={openEdit}

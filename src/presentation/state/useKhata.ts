@@ -32,13 +32,21 @@ import type {
   UpdateStaffInput,
 } from '../../application/useCases';
 import { computeDashboardSummary, toLocalDateKey } from '../../domain/calculations';
-import type { KhataSnapshot, PaymentMethod, Sale } from '../../domain/types';
+import type { DuePayment, KhataSnapshot, PaymentMethod, Quotation, Sale } from '../../domain/types';
+
+export interface DuePaymentReceiptState {
+  payment: DuePayment;
+  remainingAfter: number;
+  phone: string;
+}
 
 export function useKhata(useCases: KhataUseCases, enabled = true) {
   const [snapshot, setSnapshot] = useState<KhataSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [lastSale, setLastSale] = useState<Sale | null>(null);
+  const [lastQuotation, setLastQuotation] = useState<Quotation | null>(null);
+  const [lastDuePayment, setLastDuePayment] = useState<DuePaymentReceiptState | null>(null);
   const [busy, setBusy] = useState(false);
   const [dayKey, setDayKey] = useState(() => toLocalDateKey());
 
@@ -67,6 +75,8 @@ export function useKhata(useCases: KhataUseCases, enabled = true) {
   const clearError = useCallback(() => setError(null), []);
   const showError = useCallback((msg: string) => setError(msg), []);
   const dismissReceipt = useCallback(() => setLastSale(null), []);
+  const dismissQuotation = useCallback(() => setLastQuotation(null), []);
+  const dismissDueReceipt = useCallback(() => setLastDuePayment(null), []);
 
   useEffect(() => {
     return () => {
@@ -89,6 +99,8 @@ export function useKhata(useCases: KhataUseCases, enabled = true) {
     let cancelled = false;
     setSnapshot(null);
     setLastSale(null);
+    setLastQuotation(null);
+    setLastDuePayment(null);
     setError(null);
     clearNotice();
     if (!enabled) {
@@ -188,7 +200,24 @@ export function useKhata(useCases: KhataUseCases, enabled = true) {
       deleteNote: (noteId: string) =>
         runAction(() => useCases.deleteNote(noteId), 'Note deleted.'),
       collectDue: (input: CollectDueInput) =>
-        runAction(() => useCases.collectDue(input), 'Due balance updated.'),
+        runAction(() => useCases.collectDue(input), 'Due balance updated.', (next) => {
+          const payment = next.duePayments[0];
+          if (!payment) return;
+          const needle = payment.partyName.trim().toLowerCase();
+          const remainingAfter =
+            next.dues.find(
+              (d) => d.type === payment.type && d.partyName.trim().toLowerCase() === needle
+            )?.amount ?? 0;
+          const phone =
+            next.contacts.find(
+              (c) => c.type === payment.type && c.name.trim().toLowerCase() === needle
+            )?.phone ??
+            next.dues.find(
+              (d) => d.type === payment.type && d.partyName.trim().toLowerCase() === needle
+            )?.phone ??
+            '';
+          setLastDuePayment({ payment, remainingAfter, phone });
+        }),
       addManualDue: (input: AddManualDueInput) =>
         runAction(() => useCases.addManualDue(input), 'Due entry added.'),
       addExpense: (input: AddExpenseInput) =>
@@ -223,7 +252,9 @@ export function useKhata(useCases: KhataUseCases, enabled = true) {
       deleteHeldCart: (cartId: string) =>
         runAction(() => useCases.deleteHeldCart(cartId)),
       createQuotation: (input: CreateQuotationInput) =>
-        runAction(() => useCases.createQuotation(input), 'Quotation saved.'),
+        runAction(() => useCases.createQuotation(input), 'Quotation saved.', (next) =>
+          setLastQuotation(next.quotations?.[0] ?? null)
+        ),
       convertQuotationToSale: (input: ConvertQuotationInput) =>
         runAction(() => useCases.convertQuotationToSale(input), 'Quotation converted to sale!', (next) =>
           setLastSale(next.sales[0] ?? null)
@@ -266,9 +297,13 @@ export function useKhata(useCases: KhataUseCases, enabled = true) {
     error,
     notice,
     lastSale,
+    lastQuotation,
+    lastDuePayment,
     clearError,
     clearNotice,
     dismissReceipt,
+    dismissQuotation,
+    dismissDueReceipt,
     showNotice,
     showError,
     ...actions,

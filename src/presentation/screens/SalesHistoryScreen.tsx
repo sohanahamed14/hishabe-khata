@@ -3,11 +3,11 @@ import { ScrollView, Text, View } from 'react-native';
 import type { ReturnSaleInput } from '../../application/useCases';
 import {
   buildReceiptText,
+  computeReturnSummary,
   describeSale,
   formatDate,
   formatTaka,
   getSaleReturnedQtyByProduct,
-  getSaleReturnedTotal,
   roundMoney,
   roundQty,
 } from '../../domain/calculations';
@@ -302,26 +302,15 @@ export function SalesHistoryScreen({
   const previewRefund = useMemo(() => {
     if (!returningSale) return 0;
     const priorReturns = (snapshot.saleReturns ?? []).filter((r) => r.saleId === returningSale.id);
-    const priorTotal = getSaleReturnedTotal(snapshot.saleReturns, returningSale.id);
-    const maxRef = Math.max(0, roundMoney(returningSale.totalAmount - priorTotal));
-    let rawSum = 0;
-    for (const item of returningSale.items) {
-      const q = parseNumberInput(returnQtyMap[item.productId] ?? '');
-      if (Number.isFinite(q) && q > 0) rawSum += q * item.unitPrice;
-    }
-    rawSum = roundMoney(rawSum);
-    let taxRefund = 0;
-    if (
-      returningSale.taxPercent &&
-      returningSale.taxPercent > 0 &&
-      returningSale.taxAmount &&
-      returningSale.taxAmount > 0
-    ) {
-      const prevTax = roundMoney(priorReturns.reduce((s, r) => s + (r.taxAmount ?? 0), 0));
-      const remTax = Math.max(0, roundMoney(returningSale.taxAmount - prevTax));
-      taxRefund = Math.min(remTax, roundMoney((rawSum * returningSale.taxPercent) / 100));
-    }
-    return Math.min(maxRef, roundMoney(rawSum + taxRefund));
+    const selectedItems = returningSale.items
+      .map((item) => {
+        const q = parseNumberInput(returnQtyMap[item.productId] ?? '');
+        if (!Number.isFinite(q) || q <= 0) return null;
+        return { productId: item.productId, quantity: roundQty(q), unitPrice: item.unitPrice };
+      })
+      .filter((x): x is { productId: string; quantity: number; unitPrice: number } => x !== null);
+    if (selectedItems.length === 0) return 0;
+    return computeReturnSummary(returningSale, priorReturns, selectedItems).returnSubtotal;
   }, [returningSale, returnQtyMap, snapshot.saleReturns]);
 
   return (

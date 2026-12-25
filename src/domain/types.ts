@@ -267,6 +267,7 @@ export interface WalletTransfer {
 export interface HeldCartItem {
   productId: string;
   quantity: number;
+  unitPrice?: number;
 }
 
 export interface HeldCart {

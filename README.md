@@ -2,7 +2,11 @@
 
 Offline-first SME shop & ledger mobile app (**Android**, **iOS**, and **Web**) built with **Expo + TypeScript** using a 4-layer **Clean Architecture** (`domain` → `application` → `infrastructure` → `presentation`). Zero paid APIs required.
 
-## Features (v2.0.0)
+## Features (v2.1.0)
+- **Due Payment Receipts & Quick Settle Chips:** Auto-popup bilingual **EN / বাংলা** payment receipt after collecting customer due or paying a supplier (previous balance, paid amount + wallet, remaining balance / `SETTLED IN FULL`), with 1-tap Share & WhatsApp; quick **`25%` / `50%` / `Full`** chips in Due Book.
+- **Shareable Price List & Stock Status Filters:** 1-tap bilingual **Price List** share (in-stock items grouped by category, cost price never exposed) and **`All` / `Low` / `Out` / `Expiring`** filter chips with live counts in Stock.
+- **POS Fast-Moving Strip & Bangla Digit Input:** Compact horizontal **Fast Moving** chip strip (top 30-day sellers) above the POS catalog; all numeric inputs accept Bengali digits (`০–৯`), `৳`, and commas; held bills now preserve bargained unit prices and include discount/VAT in totals.
+- **Accounting, Quotation & RBAC Fixes:** Exact proportional **discount + VAT return math** (`computeReturnSummary`) preventing over-refunds on discounted invoices (shared identically by Sales History preview); walk-in quotation conversion now supports adding a customer name & live credit-limit alert when paying partially; customer rename syncs quotations & held bills; real persisted `#REF` ID in Quotation Saved preview; Sales staff mode hides Edit on Expenses & EMI plans; full বাংলা i18n for Global Search.
 - **Modern 2.0 Design System (Light + Dark Mode):** Full `ThemeProvider` + `useThemedStyles` fintech redesign with **Midnight Obsidian Header**, **Floating Capsule Bottom Dock**, persistent Light/Dark mode toggle (plus `automatic` system theme support), tabular numeral alignment, gold-accented Hero cards, and app-wide React **`ErrorBoundary`** crash protection.
 - **Global Instant Search:** 1-tap header search modal across **Products** (name/SKU/barcode), **Dues**, **Contacts**, **Invoices**, and **Quotations** (hides cost prices in Sales mode).
 - **Split Payments (2 Wallets per Invoice):** Accept mixed payments (`Cash + bKash/Nagad/Card`) on one invoice with accurate per-wallet tracking, partial due fallback, formatted split receipts (`CASH ৳... + BKASH ৳...`), CSV export (`CASH+BKASH`), and full reversal on `voidSale`.

@@ -47,11 +47,13 @@ interface Props {
   lang: Lang;
   shop: ShopProfile;
   products: Product[];
+  fastMovingProducts: Product[];
   contacts: Contact[];
   dues: Due[];
   heldCarts: HeldCart[];
   activeRole?: StaffRole;
   lastSale: Sale | null;
+  lastQuotation: Quotation | null;
   busy?: boolean;
   onRecordSale: (input: RecordSaleInput) => Promise<boolean>;
   onRecordQuickSale: (input: QuickSaleInput) => Promise<boolean>;
@@ -59,6 +61,7 @@ interface Props {
   onHoldCart: (input: HoldCartInput) => Promise<boolean>;
   onDeleteHeldCart: (cartId: string) => Promise<boolean>;
   onDismissReceipt: () => void;
+  onDismissQuotation: () => void;
   onError: (msg: string) => void;
 }
 
@@ -108,6 +111,22 @@ const createStyles = (c: Palette, isDark: boolean) => ({
   catChipActive: { backgroundColor: c.chipActiveBg, borderColor: c.chipActiveBg },
   catChipText: { fontSize: 11, fontWeight: '700' as const, color: c.inkMuted },
   catChipTextActive: { color: c.chipActiveFg, fontWeight: '900' as const },
+  fastWrap: { gap: 4 },
+  fastTitle: { fontSize: 11, fontWeight: '800' as const, color: c.muted, letterSpacing: 0.3 },
+  fastChip: {
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: radius.sm,
+    backgroundColor: c.surface,
+    borderWidth: 1,
+    borderColor: c.borderStrong,
+  },
+  fastChipActive: { borderColor: c.brandYellowDark, backgroundColor: c.brandYellowSoft },
+  fastChipName: { fontSize: 12, fontWeight: '800' as const, color: c.ink, maxWidth: 120 },
+  fastChipPrice: { fontSize: 11, fontWeight: '700' as const, color: c.success, ...tabularNums },
   productCard: {
     backgroundColor: c.surface,
     padding: 12,
@@ -276,11 +295,13 @@ export function PosScreen({
   lang,
   shop,
   products,
+  fastMovingProducts,
   contacts,
   dues,
   heldCarts,
   activeRole = 'owner',
   lastSale,
+  lastQuotation,
   busy = false,
   onRecordSale,
   onRecordQuickSale,
@@ -288,6 +309,7 @@ export function PosScreen({
   onHoldCart,
   onDeleteHeldCart,
   onDismissReceipt,
+  onDismissQuotation,
   onError,
 }: Props) {
   const t = copy[lang];
@@ -317,7 +339,6 @@ export function PosScreen({
   const [quoteModalOpen, setQuoteModalOpen] = useState(false);
   const [quoteValidUntil, setQuoteValidUntil] = useState('');
   const [quoteNote, setQuoteNote] = useState('');
-  const [savedQuotePreview, setSavedQuotePreview] = useState<Quotation | null>(null);
 
   // Quick Tally state
   const [quickAmount, setQuickAmount] = useState('');
@@ -610,35 +631,6 @@ export function PosScreen({
 
   const handleSaveQuote = async () => {
     if (cart.length === 0) return;
-    const previewQuote: Quotation = {
-      id: `qte_${Date.now()}`,
-      items: cart.flatMap((l) => {
-        const p = productById.get(l.productId);
-        if (!p) return [];
-        return [
-          {
-            productId: p.id,
-            productName: p.name,
-            unit: p.unit,
-            quantity: l.qty,
-            unitPrice: l.customPrice ?? p.sellPrice,
-            unitCost: p.costPrice,
-          },
-        ];
-      }),
-      subtotal,
-      discount: discountValue,
-      taxPercent: taxPct > 0 ? taxPct : undefined,
-      taxAmount: taxAmt > 0 ? taxAmt : undefined,
-      totalAmount: total,
-      customerName: customerName.trim() || undefined,
-      customerPhone: customerPhone.trim() || undefined,
-      validUntil: quoteValidUntil.trim() || undefined,
-      note: quoteNote.trim() || undefined,
-      status: 'open',
-      createdAt: new Date().toISOString(),
-    };
-
     const ok = await onCreateQuotation({
       items: cart.map((l) => ({
         productId: l.productId,
@@ -664,7 +656,6 @@ export function PosScreen({
       setSecondAmount('');
       setCustomerName('');
       setCustomerPhone('');
-      setSavedQuotePreview(previewQuote);
     }
   };
 
@@ -704,7 +695,11 @@ export function PosScreen({
     if (cart.length === 0) return;
     const ok = await onHoldCart({
       label: customerName.trim() || undefined,
-      items: cart.map((l) => ({ productId: l.productId, quantity: l.qty })),
+      items: cart.map((l) => ({
+        productId: l.productId,
+        quantity: l.qty,
+        unitPrice: l.customPrice,
+      })),
       discount: discountValue,
       taxPercent: taxPct,
       customerName,
@@ -727,7 +722,14 @@ export function PosScreen({
     for (const item of held.items) {
       const prod = productById.get(item.productId);
       if (!prod || prod.stock <= 0) continue;
-      restored.push({ productId: item.productId, qty: roundQty(Math.min(prod.stock, item.quantity)) });
+      restored.push({
+        productId: item.productId,
+        qty: roundQty(Math.min(prod.stock, item.quantity)),
+        customPrice:
+          item.unitPrice !== undefined && item.unitPrice !== prod.sellPrice
+            ? item.unitPrice
+            : undefined,
+      });
     }
     if (restored.length === 0) {
       onError('Held items are no longer in stock.');
@@ -745,7 +747,7 @@ export function PosScreen({
   };
 
   const receiptText = lastSale ? buildReceiptText(lastSale, shop, lang) : '';
-  const quoteText = savedQuotePreview ? buildQuotationText(savedQuotePreview, shop, lang) : '';
+  const quoteText = lastQuotation ? buildQuotationText(lastQuotation, shop, lang) : '';
 
   return (
     <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
@@ -903,18 +905,50 @@ export function PosScreen({
             </ScrollView>
           )}
 
+          {fastMovingProducts.length > 0 && !needle && activeCategory === 'All' && (
+            <View style={styles.fastWrap}>
+              <Text style={styles.fastTitle}>{t.fastMoving}</Text>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.chipStrip}
+              >
+                {fastMovingProducts.map((p) => {
+                  const inCart = cartQtyMap.get(p.id) ?? 0;
+                  return (
+                    <Pressable
+                      key={p.id}
+                      style={[styles.fastChip, inCart > 0 && styles.fastChipActive]}
+                      onPress={() => addToCart(p)}
+                    >
+                      <Text style={styles.fastChipName} numberOfLines={1}>
+                        {p.name}
+                      </Text>
+                      <Text style={styles.fastChipPrice}>{formatTaka(p.sellPrice)}</Text>
+                      {inCart > 0 && <Badge label={`×${inCart}`} tone="info" />}
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            </View>
+          )}
+
           {heldCarts.length > 0 && (
             <Card style={styles.heldCard}>
               <Text style={styles.heldTitle}>
                 {t.heldBills} ({heldCarts.length})
               </Text>
               {heldCarts.map((h) => {
-                const est = roundMoney(
+                const rawEst = roundMoney(
                   h.items.reduce(
-                    (s, it) => s + (productById.get(it.productId)?.sellPrice ?? 0) * it.quantity,
+                    (s, it) =>
+                      s + (it.unitPrice ?? productById.get(it.productId)?.sellPrice ?? 0) * it.quantity,
                     0
                   )
                 );
+                const afterDisc = Math.max(0, roundMoney(rawEst - (h.discount ?? 0)));
+                const taxPart = h.taxPercent ? roundMoney((afterDisc * h.taxPercent) / 100) : 0;
+                const est = roundMoney(afterDisc + taxPart);
                 return (
                   <View key={h.id} style={styles.heldRow}>
                     <View style={styles.flex}>
@@ -1240,11 +1274,11 @@ export function PosScreen({
       </SheetModal>
 
       <SheetModal
-        visible={Boolean(savedQuotePreview)}
-        title={`Quotation Saved ✓ ${savedQuotePreview ? formatTaka(savedQuotePreview.totalAmount) : ''}`}
-        onClose={() => setSavedQuotePreview(null)}
+        visible={Boolean(lastQuotation)}
+        title={`Quotation Saved ✓ ${lastQuotation ? formatTaka(lastQuotation.totalAmount) : ''}`}
+        onClose={onDismissQuotation}
       >
-        {savedQuotePreview && (
+        {lastQuotation && (
           <>
             <View style={styles.receiptPaper}>
               <Text style={styles.receiptText}>{quoteText}</Text>
@@ -1255,18 +1289,18 @@ export function PosScreen({
                 label="Share Quote"
                 onPress={() => void shareText(quoteText, onError)}
               />
-              {savedQuotePreview.customerPhone ? (
+              {lastQuotation.customerPhone ? (
                 <Button
                   style={styles.flex}
                   label="WhatsApp"
                   tone="success"
                   onPress={() =>
-                    void openWhatsApp(savedQuotePreview.customerPhone!, quoteText, onError)
+                    void openWhatsApp(lastQuotation.customerPhone!, quoteText, onError)
                   }
                 />
               ) : null}
             </View>
-            <Button label={t.close} tone="dark" onPress={() => setSavedQuotePreview(null)} />
+            <Button label={t.close} tone="dark" onPress={onDismissQuotation} />
           </>
         )}
       </SheetModal>

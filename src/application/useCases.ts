@@ -64,6 +64,8 @@ export interface ConvertQuotationInput {
   paidAmount: number;
   paymentMethod: PaymentMethod;
   paymentSplits?: PaymentSplit[];
+  customerName?: string;
+  customerPhone?: string;
 }
 
 export interface QuickSaleInput {
@@ -306,6 +308,56 @@ function cleanOptionalDate(val?: string, label = 'Date'): string | undefined {
     throw new Error(`${label} is not a valid calendar date.`);
   }
   return trimmed;
+}
+
+function computeReturnSummary(
+  sale: Sale,
+  priorReturns: SaleReturn[],
+  returnItems: { productId: string; quantity: number; unitPrice: number }[]
+): { returnSubtotal: number; taxAmount: number } {
+  let prevReturnTotal = 0;
+  let prevTaxRefunded = 0;
+  const returnedMap = new Map<string, number>();
+
+  for (const r of priorReturns) {
+    prevReturnTotal = roundMoney(prevReturnTotal + r.returnSubtotal);
+    prevTaxRefunded = roundMoney(prevTaxRefunded + (r.taxAmount ?? 0));
+    for (const it of r.items) {
+      returnedMap.set(it.productId, roundQty((returnedMap.get(it.productId) ?? 0) + it.quantity));
+    }
+  }
+  for (const it of returnItems) {
+    returnedMap.set(it.productId, roundQty((returnedMap.get(it.productId) ?? 0) + it.quantity));
+  }
+
+  const maxRefundable = Math.max(0, roundMoney(sale.totalAmount - prevReturnTotal));
+  const remainingTax = Math.max(0, roundMoney((sale.taxAmount ?? 0) - prevTaxRefunded));
+  const allReturnedAfter =
+    sale.items.length > 0 &&
+    sale.items.every((it) => (returnedMap.get(it.productId) ?? 0) >= it.quantity);
+
+  if (allReturnedAfter) {
+    return {
+      returnSubtotal: maxRefundable,
+      taxAmount: Math.min(maxRefundable, remainingTax),
+    };
+  }
+
+  const rawReturnSubtotal = roundMoney(
+    returnItems.reduce((sum, it) => sum + it.quantity * it.unitPrice, 0)
+  );
+  const discountRatio =
+    sale.subtotal > 0 ? Math.max(0, (sale.subtotal - sale.discount) / sale.subtotal) : 1;
+  const discountedBase = roundMoney(rawReturnSubtotal * discountRatio);
+  const taxAmount =
+    sale.taxPercent && sale.taxPercent > 0 && remainingTax > 0
+      ? Math.min(remainingTax, roundMoney((discountedBase * sale.taxPercent) / 100))
+      : 0;
+  const returnSubtotal = Math.min(maxRefundable, roundMoney(discountedBase + taxAmount));
+  return {
+    returnSubtotal,
+    taxAmount: Math.min(taxAmount, returnSubtotal),
+  };
 }
 
 function makeId(prefix: string): string {
@@ -704,10 +756,8 @@ export function createKhataUseCases(repo: KhataRepository) {
 
         const prevReturns = (snapshot.saleReturns ?? []).filter((r) => r.saleId === sale.id);
         const alreadyReturned = new Map<string, number>();
-        let prevReturnTotal = 0;
         let prevDueReduced = 0;
         for (const r of prevReturns) {
-          prevReturnTotal = roundMoney(prevReturnTotal + r.returnSubtotal);
           prevDueReduced = roundMoney(prevDueReduced + r.dueReduced);
           for (const it of r.items) {
             alreadyReturned.set(
@@ -733,7 +783,6 @@ export function createKhataUseCases(repo: KhataRepository) {
 
         const returnItems: SaleReturnItem[] = [];
         const restoreQty = new Map<string, number>();
-        let rawReturnSubtotal = 0;
         for (const [productId, qty] of returnQtyByProd) {
           const soldLine = sale.items.find((i) => i.productId === productId);
           if (!soldLine) throw new Error('Item not found on this invoice.');
@@ -750,7 +799,6 @@ export function createKhataUseCases(repo: KhataRepository) {
             unitPrice: soldLine.unitPrice,
             unitCost: soldLine.unitCost,
           });
-          rawReturnSubtotal = roundMoney(rawReturnSubtotal + qty * soldLine.unitPrice);
           if (soldLine.productId !== 'quick_tally') {
             restoreQty.set(
               soldLine.productId,
@@ -761,18 +809,7 @@ export function createKhataUseCases(repo: KhataRepository) {
         if (returnItems.length === 0) throw new Error('Enter a return quantity greater than zero.');
 
         // Cap refund value at remaining net invoice total (accounts for discounts, VAT & prior returns).
-        const maxRefundable = Math.max(0, roundMoney(sale.totalAmount - prevReturnTotal));
-        let taxAmount = 0;
-        if (sale.taxPercent && sale.taxPercent > 0 && sale.taxAmount && sale.taxAmount > 0) {
-          const prevTaxRefunded = roundMoney(
-            prevReturns.reduce((sum, r) => sum + (r.taxAmount ?? 0), 0)
-          );
-          const remainingTax = Math.max(0, roundMoney(sale.taxAmount - prevTaxRefunded));
-          const rawTaxRefund = roundMoney((rawReturnSubtotal * sale.taxPercent) / 100);
-          taxAmount = Math.min(remainingTax, rawTaxRefund);
-        }
-        const returnSubtotal = Math.min(maxRefundable, roundMoney(rawReturnSubtotal + taxAmount));
-        if (taxAmount > returnSubtotal) taxAmount = returnSubtotal;
+        const { returnSubtotal, taxAmount } = computeReturnSummary(sale, prevReturns, returnItems);
         const remainingSaleDue = Math.max(0, roundMoney(sale.dueAmount - prevDueReduced));
         const existingCustomerDue = sale.customerName
           ? snapshot.dues.find((d) => d.type === 'customer' && sameName(d.partyName, sale.customerName!))
@@ -1634,7 +1671,13 @@ export function createKhataUseCases(repo: KhataRepository) {
         for (const item of input.items) {
           const q = roundQty(item.quantity);
           if (!isPos(q)) continue;
-          cleanItems.push({ productId: item.productId, quantity: q });
+          if (item.unitPrice !== undefined) {
+            const p = roundMoney(item.unitPrice);
+            if (!isPos(p)) throw new Error('Item selling price must be greater than zero.');
+            cleanItems.push({ productId: item.productId, quantity: q, unitPrice: p });
+          } else {
+            cleanItems.push({ productId: item.productId, quantity: q });
+          }
         }
         if (cleanItems.length === 0) throw new Error('Add at least one item before holding a bill.');
         const discount = roundMoney(input.discount ?? 0);
@@ -1807,13 +1850,14 @@ export function createKhataUseCases(repo: KhataRepository) {
         }
 
         const dueAmount = roundMoney(quote.totalAmount - paidAmount);
-        const customerName = quote.customerName?.trim() || undefined;
+        const customerName = input.customerName?.trim() || quote.customerName?.trim() || undefined;
         if (dueAmount > 0 && !customerName) {
           throw new Error('Customer name is required when an amount is due.');
         }
 
         const now = new Date().toISOString();
         const customerPhone =
+          input.customerPhone?.trim() ||
           quote.customerPhone?.trim() ||
           (customerName ? findPhone(snapshot, customerName, 'customer') : '') ||
           undefined;
@@ -2149,6 +2193,28 @@ export function createKhataUseCases(repo: KhataRepository) {
                 sameName(e.customerName, oldName) ? { ...e, customerName: name, phone } : e
               )
             : snapshot.emiPlans;
+        const quotations =
+          existing.type === 'customer'
+            ? (snapshot.quotations ?? []).map((q) =>
+                q.customerName && sameName(q.customerName, oldName)
+                  ? { ...q, customerName: name, customerPhone: phone }
+                  : q
+              )
+            : snapshot.quotations;
+        const heldCarts =
+          existing.type === 'customer'
+            ? (snapshot.heldCarts ?? []).map((h) => {
+                const matchCustomer = h.customerName && sameName(h.customerName, oldName);
+                const matchLabel = sameName(h.label, oldName);
+                if (!matchCustomer && !matchLabel) return h;
+                return {
+                  ...h,
+                  label: matchLabel ? name : h.label,
+                  customerName: matchCustomer ? name : h.customerName,
+                  customerPhone: matchCustomer ? phone : h.customerPhone,
+                };
+              })
+            : snapshot.heldCarts;
 
         const next: KhataSnapshot = {
           ...snapshot,
@@ -2160,6 +2226,8 @@ export function createKhataUseCases(repo: KhataRepository) {
           saleReturns,
           purchases,
           emiPlans,
+          quotations,
+          heldCarts,
         };
         await repo.save(next);
         return next;

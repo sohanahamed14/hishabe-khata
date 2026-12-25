@@ -2,6 +2,7 @@ import React, { memo, useCallback, useMemo, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import type { AddManualDueInput, CollectDueInput } from '../../application/useCases';
 import {
+  buildDuePaymentReceiptText,
   buildDueReminderText,
   buildPartyLedger,
   buildPartyStatementText,
@@ -10,7 +11,7 @@ import {
   getDaysSince,
   roundMoney,
 } from '../../domain/calculations';
-import type { Contact, ContactType, Due, KhataSnapshot, PaymentMethod } from '../../domain/types';
+import type { Contact, ContactType, Due, KhataSnapshot, PaymentMethod, ShopProfile } from '../../domain/types';
 import { ContactPicker } from '../components/ContactPicker';
 import { MethodChips } from '../components/MethodChips';
 import {
@@ -28,6 +29,7 @@ import {
 } from '../components/ui';
 import { confirmAction, openCall, openSms, openWhatsApp, parseNumberInput, shareText } from '../contactActions';
 import { copy, type Lang } from '../i18n';
+import type { DuePaymentReceiptState } from '../state/useKhata';
 import { radius, tabularNums, useThemedStyles, type Palette } from '../theme';
 
 const PAGE_SIZE = 25;
@@ -35,13 +37,16 @@ type DueSort = 'highest' | 'oldest' | 'recent';
 
 interface Props {
   lang: Lang;
+  shop: ShopProfile;
   snapshot: KhataSnapshot;
   dues: Due[];
   contacts: Contact[];
   shopName: string;
+  lastDuePayment: DuePaymentReceiptState | null;
   busy?: boolean;
   onCollectDue: (input: CollectDueInput) => Promise<boolean>;
   onAddManualDue: (input: AddManualDueInput) => Promise<boolean>;
+  onDismissDueReceipt: () => void;
   onError: (message: string) => void;
 }
 
@@ -70,6 +75,24 @@ const createStyles = (c: Palette) => ({
   ledgerRow: { flexDirection: 'row' as const, justifyContent: 'space-between' as const, alignItems: 'center' as const, gap: 8, paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: c.border },
   ledgerLabel: { fontSize: 12, fontWeight: '700' as const, color: c.ink },
   ledgerAmt: { fontSize: 12, fontWeight: '800' as const, color: c.ink, ...tabularNums },
+  quickPctRow: { flexDirection: 'row' as const, gap: 6 },
+  quickPctChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: radius.pill,
+    backgroundColor: c.surfaceAlt,
+    borderWidth: 1,
+    borderColor: c.borderStrong,
+  },
+  quickPctText: { fontSize: 11, fontWeight: '800' as const, color: c.inkMuted },
+  receiptPaper: {
+    backgroundColor: c.surfaceAlt,
+    borderWidth: 1,
+    borderColor: c.borderStrong,
+    borderRadius: radius.md,
+    padding: 14,
+  },
+  receiptText: { fontFamily: 'monospace', fontSize: 12, color: c.ink, lineHeight: 18 },
 });
 
 const DueCardRow = memo(function DueCardRow({
@@ -126,6 +149,24 @@ const DueCardRow = memo(function DueCardRow({
         <Text style={styles.amount}>{formatTaka(due.amount)}</Text>
       </View>
 
+      <View style={styles.quickPctRow}>
+        {[
+          { label: '25%', val: roundMoney(due.amount * 0.25) },
+          { label: '50%', val: roundMoney(due.amount * 0.5) },
+          { label: 'Full', val: due.amount },
+        ].map((opt) => (
+          <Pressable
+            key={opt.label}
+            style={styles.quickPctChip}
+            onPress={() => onAmountChange(due.id, String(opt.val))}
+          >
+            <Text style={styles.quickPctText}>
+              {opt.label} ({formatTaka(opt.val)})
+            </Text>
+          </Pressable>
+        ))}
+      </View>
+
       <View style={styles.actions}>
         <Input
           style={styles.flex}
@@ -168,13 +209,16 @@ const DueCardRow = memo(function DueCardRow({
 
 export function DueLedgerScreen({
   lang,
+  shop,
   snapshot,
   dues,
   contacts,
   shopName,
+  lastDuePayment,
   busy = false,
   onCollectDue,
   onAddManualDue,
+  onDismissDueReceipt,
   onError,
 }: Props) {
   const t = copy[lang];
@@ -300,6 +344,15 @@ export function DueLedgerScreen({
       ledgerParty ? buildPartyStatementText(snapshot, ledgerParty.partyName, ledgerParty.type) : '',
     [ledgerParty, snapshot]
   );
+
+  const dueReceiptText = lastDuePayment
+    ? buildDuePaymentReceiptText(
+        lastDuePayment.payment,
+        lastDuePayment.remainingAfter,
+        shop,
+        lang
+      )
+    : '';
 
   const handleTabChange = (next: ContactType) => {
     setFilter(next);
@@ -497,6 +550,38 @@ export function DueLedgerScreen({
                 style={styles.flex}
               />
             </View>
+          </>
+        )}
+      </SheetModal>
+
+      <SheetModal
+        visible={Boolean(lastDuePayment)}
+        title={`${t.paymentReceipt} ✓`}
+        onClose={onDismissDueReceipt}
+      >
+        {lastDuePayment && (
+          <>
+            <View style={styles.receiptPaper}>
+              <Text style={styles.receiptText}>{dueReceiptText}</Text>
+            </View>
+            <View style={styles.actions}>
+              <Button
+                style={styles.flex}
+                label={t.shareReceipt}
+                onPress={() => void shareText(dueReceiptText, onError)}
+              />
+              {lastDuePayment.phone ? (
+                <Button
+                  style={styles.flex}
+                  label="WhatsApp"
+                  tone="success"
+                  onPress={() =>
+                    void openWhatsApp(lastDuePayment.phone, dueReceiptText, onError)
+                  }
+                />
+              ) : null}
+            </View>
+            <Button label={t.close} tone="dark" onPress={onDismissDueReceipt} />
           </>
         )}
       </SheetModal>

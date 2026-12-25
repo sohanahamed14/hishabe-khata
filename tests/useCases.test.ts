@@ -7,12 +7,14 @@ import { createKhataUseCases } from '../src/application/useCases.ts';
 import {
   buildCashBook,
   buildDayEndTallyText,
+  buildDuePaymentReceiptText,
   buildDueReminderText,
   buildDuesCsv,
   buildEmiReminderText,
   buildExpensesCsv,
   buildPartyLedger,
   buildPartyStatementText,
+  buildPriceListText,
   buildQuotationText,
   buildReceiptText,
   buildReorderList,
@@ -26,14 +28,17 @@ import {
   computeGrowthComparison,
   computeOverdueDuesSummary,
   computePaymentBreakdown,
+  computeReturnSummary,
   computeWalletBalances,
   formatDate,
   formatTaka,
   getDaysSince,
   getEmiRemaining,
   getExpiryStatus,
+  getFastMovingProducts,
   getNextEmiDueDate,
   inPeriod,
+  parseLocalizedNumber,
   searchKhata,
   topCustomers,
   topProducts,
@@ -840,18 +845,18 @@ test('returnSale: partial return restores stock, reduces due first, refunds exce
   assert.equal(sold.products[0]!.stock, 6);
   assert.equal(sold.dues[0]!.amount, 300);
 
-  // Return 1 ltr (150): reduces due 300 -> 150, wallet refund 0
+  // Return 1 ltr (prorated 150 * 500/600 = 125): reduces due 300 -> 175, wallet refund 0
   const ret1 = await useCases.returnSale({
     saleId,
     items: [{ productId: pid, quantity: 1 }],
     reason: 'Leaked bottle',
   });
   assert.equal(ret1.products[0]!.stock, 7);
-  assert.equal(ret1.dues[0]!.amount, 150);
+  assert.equal(ret1.dues[0]!.amount, 175);
   assert.equal(ret1.saleReturns![0]!.refundAmount, 0);
-  assert.equal(ret1.saleReturns![0]!.dueReduced, 150);
+  assert.equal(ret1.saleReturns![0]!.dueReduced, 125);
 
-  // Return 2 more ltr (300): clears remaining due 150, refunds 150 from bkash
+  // Return 2 more ltr (prorated 300 * 500/600 = 250): clears remaining due 175, refunds 75 from bkash
   const ret2 = await useCases.returnSale({
     saleId,
     items: [{ productId: pid, quantity: 2 }],
@@ -859,9 +864,9 @@ test('returnSale: partial return restores stock, reduces due first, refunds exce
   });
   assert.equal(ret2.products[0]!.stock, 9);
   assert.equal(ret2.dues.length, 0);
-  assert.equal(ret2.saleReturns![0]!.dueReduced, 150);
-  assert.equal(ret2.saleReturns![0]!.refundAmount, 150);
-  assert.equal(computeWalletBalances(ret2).bkash, -150);
+  assert.equal(ret2.saleReturns![0]!.dueReduced, 175);
+  assert.equal(ret2.saleReturns![0]!.refundAmount, 75);
+  assert.equal(computeWalletBalances(ret2).bkash, -75);
 
   // Cannot return more than remaining sold qty (1)
   await assert.rejects(
@@ -871,8 +876,8 @@ test('returnSale: partial return restores stock, reduces due first, refunds exce
 
   // Summary reflects returns & CSV marks RETURNED
   const summary = computeDashboardSummary(ret2, 'all');
-  assert.equal(summary.totalReturns, 450);
-  assert.equal(summary.totalSales, 50);
+  assert.equal(summary.totalReturns, 375);
+  assert.equal(summary.totalSales, 125);
   assert.match(buildSalesCsv(ret2), /RETURNED/);
 
   // Party ledger includes customer sale returns
@@ -1511,7 +1516,7 @@ test('v2.0 split payments: recordSale splits wallets, tracks partial due, format
   assert.equal(breakdown.find((b) => b.method === 'cash')!.amount, 400);
   assert.equal(breakdown.find((b) => b.method === 'bkash')!.amount, 350);
 
-  const receipt = buildReceiptText(sale, 'Split Shop', 'en');
+  const receipt = buildReceiptText(sale, { shopName: 'Split Shop', ownerName: 'Owner', phone: '' }, 'en');
   assert.match(receipt, /CASH ৳400 \+ BKASH ৳350/);
 
   const csv = buildSalesCsv(after);
@@ -1554,12 +1559,12 @@ test('v2.0 quotations lifecycle: create, format EN/BN, convert with quoted price
   assert.equal(q.totalAmount, 700); // 6 * 130 - 80 = 700
   assert.equal(q.status, 'open');
 
-  const enText = buildQuotationText(q, 'Hishabe Store', 'en');
+  const enText = buildQuotationText(q, { shopName: 'Hishabe Store', ownerName: 'Owner', phone: '' }, 'en');
   assert.match(enText, /QUOTATION/);
   assert.match(enText, /Basmati Rice/);
   assert.match(enText, /Rafi Catering/);
 
-  const bnText = buildQuotationText(q, 'হিসাবে স্টোর', 'bn');
+  const bnText = buildQuotationText(q, { shopName: 'হিসাবে স্টোর', ownerName: 'Owner', phone: '' }, 'bn');
   assert.match(bnText, /কোটেশন/);
   assert.match(bnText, /Basmati Rice/);
 
@@ -1703,4 +1708,224 @@ test('v2.0 analytics & global search: computeGrowthComparison, topCustomers subt
   assert.equal(found.dues.length, 1);
   assert.equal(found.sales.length, 1);
   assert.equal(found.quotations.length, 1);
+});
+
+test('v2.1 discounted + VAT returnSale & computeReturnSummary prevent over-refund and reconcile exact total', async () => {
+  const repo = new InMemoryKhataRepository(createEmptySnapshot('disc@test.com'));
+  const useCases = createKhataUseCases(repo);
+  const s1 = await useCases.addProduct({
+    name: 'Sugar',
+    category: 'Grocery',
+    costPrice: 80,
+    sellPrice: 100,
+    stock: 20,
+  });
+  const s2 = await useCases.addProduct({
+    name: 'Salt',
+    category: 'Grocery',
+    costPrice: 30,
+    sellPrice: 50,
+    stock: 20,
+  });
+  const p1 = s1.products.find((p) => p.name === 'Sugar')!.id;
+  const p2 = s2.products.find((p) => p.name === 'Salt')!.id;
+
+  // Subtotal = 2*100 + 2*50 = 300, discount = 30 (10%), afterDiscount = 270, VAT 10% = 27, total = 297
+  const afterSale = await useCases.recordSale({
+    items: [
+      { productId: p1, quantity: 2 },
+      { productId: p2, quantity: 2 },
+    ],
+    discount: 30,
+    taxPercent: 10,
+    paidAmount: 297,
+    paymentMethod: 'cash',
+  });
+  const sale = afterSale.sales[0]!;
+  assert.equal(sale.totalAmount, 297);
+  assert.equal(sale.taxAmount, 27);
+
+  // Partial return of 1 Sugar (100 * 0.9 = 90 + 9 VAT = 99, NOT 110)
+  const preview1 = computeReturnSummary(sale, [], [{ productId: p1, quantity: 1, unitPrice: 100 }]);
+  assert.equal(preview1.returnSubtotal, 99);
+  assert.equal(preview1.taxAmount, 9);
+
+  const afterRet1 = await useCases.returnSale({
+    saleId: sale.id,
+    items: [{ productId: p1, quantity: 1 }],
+    paymentMethod: 'cash',
+  });
+  const r1 = afterRet1.saleReturns![0]!;
+  assert.equal(r1.returnSubtotal, 99);
+  assert.equal(r1.taxAmount, 9);
+
+  // Returning remaining items (1 Sugar + 2 Salt) must reconcile exact totalAmount 297 with zero drift
+  const afterRet2 = await useCases.returnSale({
+    saleId: sale.id,
+    items: [
+      { productId: p1, quantity: 1 },
+      { productId: p2, quantity: 2 },
+    ],
+    paymentMethod: 'cash',
+  });
+  const r2 = afterRet2.saleReturns![0]!;
+  assert.equal(r1.returnSubtotal + r2.returnSubtotal, 297);
+  assert.equal((r1.taxAmount ?? 0) + (r2.taxAmount ?? 0), 27);
+  assert.equal(computeWalletBalances(afterRet2).cash, 0);
+});
+
+test('v2.1 holdCart preserves bargained unitPrice and rejects invalid price', async () => {
+  const repo = new InMemoryKhataRepository(createEmptySnapshot('hold@test.com'));
+  const useCases = createKhataUseCases(repo);
+  const withProd = await useCases.addProduct({
+    name: 'Flour',
+    category: 'Grocery',
+    costPrice: 50,
+    sellPrice: 70,
+    stock: 20,
+  });
+  const pid = withProd.products[0]!.id;
+
+  await assert.rejects(
+    () => useCases.holdCart({ items: [{ productId: pid, quantity: 2, unitPrice: 0 }] }),
+    /price|zero/i
+  );
+  const after = await useCases.holdCart({
+    items: [{ productId: pid, quantity: 3, unitPrice: 65 }],
+    customerName: 'Jamal',
+  });
+  assert.equal(after.heldCarts![0]!.items[0]!.unitPrice, 65);
+  assert.equal(after.heldCarts![0]!.label, 'Jamal');
+});
+
+test('v2.1 updateContact syncs quotations & heldCarts, convertQuotationToSale accepts walk-in customerName', async () => {
+  const repo = new InMemoryKhataRepository(createEmptySnapshot('sync@test.com'));
+  const useCases = createKhataUseCases(repo);
+  const s1 = await useCases.addProduct({
+    name: 'Milk',
+    category: 'Dairy',
+    costPrice: 60,
+    sellPrice: 90,
+    stock: 15,
+  });
+  const pid = s1.products[0]!.id;
+  const s2 = await useCases.addContact({
+    name: 'Old Name',
+    type: 'customer',
+    phone: '01711111111',
+  });
+  const cid = s2.contacts[0]!.id;
+
+  await useCases.createQuotation({
+    customerName: 'Old Name',
+    discount: 0,
+    items: [{ productId: pid, quantity: 2 }],
+  });
+  await useCases.holdCart({
+    customerName: 'Old Name',
+    customerPhone: '01711111111',
+    items: [{ productId: pid, quantity: 1 }],
+  });
+
+  const renamed = await useCases.updateContact({
+    id: cid,
+    name: 'New Name',
+    phone: '01722222222',
+  });
+  assert.equal(renamed.quotations![0]!.customerName, 'New Name');
+  assert.equal(renamed.quotations![0]!.customerPhone, '01722222222');
+  assert.equal(renamed.heldCarts![0]!.customerName, 'New Name');
+  assert.equal(renamed.heldCarts![0]!.customerPhone, '01722222222');
+  assert.equal(renamed.heldCarts![0]!.label, 'New Name');
+
+  // Walk-in quotation converted with partial payment when customerName provided at conversion
+  const withWalkIn = await useCases.createQuotation({
+    discount: 0,
+    items: [{ productId: pid, quantity: 2 }], // total 180
+  });
+  const walkInId = withWalkIn.quotations![0]!.id;
+  await assert.rejects(
+    () =>
+      useCases.convertQuotationToSale({
+        quotationId: walkInId,
+        paidAmount: 100,
+        paymentMethod: 'cash',
+      }),
+    /customer name/i
+  );
+  const converted = await useCases.convertQuotationToSale({
+    quotationId: walkInId,
+    paidAmount: 100,
+    paymentMethod: 'cash',
+    customerName: 'Walk-In Buyer',
+    customerPhone: '01733333333',
+  });
+  assert.equal(converted.sales[0]!.customerName, 'Walk-In Buyer');
+  assert.equal(converted.sales[0]!.dueAmount, 80);
+  assert.equal(converted.dues.find((d) => d.partyName === 'Walk-In Buyer')?.amount, 80);
+});
+
+test('v2.1 parseLocalizedNumber, buildDuePaymentReceiptText, buildPriceListText & getFastMovingProducts', async () => {
+  // Bangla digits, currency symbol & commas
+  assert.equal(parseLocalizedNumber('৫০০'), 500);
+  assert.equal(parseLocalizedNumber('১২,৩৪৫.৫০'), 12345.5);
+  assert.equal(parseLocalizedNumber('৳২৫০'), 250);
+  assert.equal(parseLocalizedNumber('1,250.75'), 1250.75);
+  assert.ok(Number.isNaN(parseLocalizedNumber('')));
+  assert.ok(Number.isNaN(parseLocalizedNumber('abc')));
+
+  // Due payment receipt EN & BN (partial + settled)
+  const shop = { shopName: 'Bismillah Store', ownerName: 'Owner', phone: '01700000000' };
+  const pay = {
+    id: 'dp_1',
+    dueId: 'due_1',
+    partyName: 'Karim',
+    type: 'customer' as const,
+    amount: 400,
+    paymentMethod: 'bkash' as const,
+    createdAt: new Date().toISOString(),
+  };
+  const partialEn = buildDuePaymentReceiptText(pay, 600, shop, 'en');
+  assert.match(partialEn, /DUE PAYMENT RECEIPT/);
+  assert.match(partialEn, /Previous Balance: ৳1,000/);
+  assert.match(partialEn, /Paid \(BKASH\): ৳400/);
+  assert.match(partialEn, /Remaining Balance: ৳600/);
+
+  const settledBn = buildDuePaymentReceiptText(pay, 0, shop, 'bn');
+  assert.match(settledBn, /বাকি পরিশোধের রসিদ/);
+  assert.match(settledBn, /সম্পূর্ণ পরিশোধিত/);
+
+  // Price list excludes out-of-stock & never leaks costPrice
+  const products = [
+    { id: 'p1', name: 'Tea', sku: 'S1', category: 'Beverage', unit: 'pack', costPrice: 123, sellPrice: 180, stock: 5, lowStockThreshold: 2 },
+    { id: 'p2', name: 'Oil', sku: 'S2', category: 'Grocery', unit: 'L', costPrice: 145, sellPrice: 195, stock: 0, lowStockThreshold: 2 },
+  ];
+  const plEn = buildPriceListText(products, shop, 'en');
+  assert.match(plEn, /Tea/);
+  assert.match(plEn, /৳180/);
+  assert.doesNotMatch(plEn, /Oil/);
+  assert.doesNotMatch(plEn, /123/);
+  const plBn = buildPriceListText(products, shop, 'bn');
+  assert.match(plBn, /মূল্য তালিকা/);
+  assert.match(plBn, /Tea/);
+
+  // getFastMovingProducts ranks in-stock products by 30d sold qty & skips voided/out-of-stock
+  const repo = new InMemoryKhataRepository(createEmptySnapshot('fm@test.com'));
+  const useCases = createKhataUseCases(repo);
+  const a1 = await useCases.addProduct({ name: 'Fast', category: 'G', costPrice: 10, sellPrice: 20, stock: 50 });
+  const a2 = await useCases.addProduct({ name: 'Slow', category: 'G', costPrice: 10, sellPrice: 20, stock: 50 });
+  const a3 = await useCases.addProduct({ name: 'SoldOut', category: 'G', costPrice: 10, sellPrice: 20, stock: 5 });
+  const idFast = a1.products.find((p) => p.name === 'Fast')!.id;
+  const idSlow = a2.products.find((p) => p.name === 'Slow')!.id;
+  const idOut = a3.products.find((p) => p.name === 'SoldOut')!.id;
+  await useCases.recordSale({ items: [{ productId: idFast, quantity: 10 }], discount: 0, paidAmount: 200, paymentMethod: 'cash' });
+  await useCases.recordSale({ items: [{ productId: idSlow, quantity: 2 }], discount: 0, paidAmount: 40, paymentMethod: 'cash' });
+  await useCases.recordSale({ items: [{ productId: idOut, quantity: 5 }], discount: 0, paidAmount: 100, paymentMethod: 'cash' });
+  const vSale = await useCases.recordSale({ items: [{ productId: idSlow, quantity: 20 }], discount: 0, paidAmount: 400, paymentMethod: 'cash' });
+  const finalSnap = await useCases.voidSale(vSale.sales[0]!.id);
+
+  const fast = getFastMovingProducts(finalSnap, 6);
+  assert.equal(fast.length, 2);
+  assert.equal(fast[0]!.id, idFast);
+  assert.equal(fast[1]!.id, idSlow);
 });

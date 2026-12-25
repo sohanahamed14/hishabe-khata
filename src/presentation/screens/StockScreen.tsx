@@ -7,6 +7,7 @@ import type {
   UpdateProductInput,
 } from '../../application/useCases';
 import {
+  buildPriceListText,
   buildReorderList,
   buildReorderText,
   formatDate,
@@ -14,7 +15,7 @@ import {
   getExpiryStatus,
   isLowStock,
 } from '../../domain/calculations';
-import type { Product, StaffRole, StockAdjustReason, StockLog } from '../../domain/types';
+import type { Product, ShopProfile, StaffRole, StockAdjustReason, StockLog } from '../../domain/types';
 import {
   Badge,
   Button,
@@ -44,6 +45,7 @@ const PAGE_SIZE = 25;
 
 interface Props {
   lang: Lang;
+  shop: ShopProfile;
   shopName: string;
   products: Product[];
   stockLogs: StockLog[];
@@ -128,6 +130,7 @@ const ProductItemRow = memo(function ProductItemRow({
 
 export function StockScreen({
   lang,
+  shop,
   shopName,
   products,
   stockLogs,
@@ -155,6 +158,7 @@ export function StockScreen({
   const [showLogsModal, setShowLogsModal] = useState(false);
   const [query, setQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'low' | 'out' | 'expiring'>('all');
   const [limit, setLimit] = useState(PAGE_SIZE);
 
   // Add form
@@ -203,11 +207,30 @@ export function StockScreen({
     return [...set];
   }, [products]);
 
+  const statusCounts = useMemo(() => {
+    let low = 0;
+    let out = 0;
+    let expiring = 0;
+    for (const p of products) {
+      if (p.stock <= 0) out += 1;
+      else if (isLowStock(p)) low += 1;
+      const exp = getExpiryStatus(p);
+      if (exp === 'soon' || exp === 'expired') expiring += 1;
+    }
+    return { all: products.length, low, out, expiring };
+  }, [products]);
+
   const activeCategoryFilter = filterCategories.includes(selectedCategory) ? selectedCategory : 'All';
   const needle = query.trim().toLowerCase();
   const filtered = useMemo(
     () =>
       products.filter((p) => {
+        if (statusFilter === 'out' && p.stock > 0) return false;
+        if (statusFilter === 'low' && (p.stock <= 0 || !isLowStock(p))) return false;
+        if (statusFilter === 'expiring') {
+          const exp = getExpiryStatus(p);
+          if (exp !== 'soon' && exp !== 'expired') return false;
+        }
         if (activeCategoryFilter !== 'All' && p.category !== activeCategoryFilter) return false;
         if (!needle) return true;
         return (
@@ -217,7 +240,7 @@ export function StockScreen({
           (p.barcode?.toLowerCase().includes(needle) ?? false)
         );
       }),
-    [products, activeCategoryFilter, needle]
+    [products, statusFilter, activeCategoryFilter, needle]
   );
 
   const visible = filtered.slice(0, limit);
@@ -435,14 +458,24 @@ export function StockScreen({
         title="Inventory"
         count={filtered.length}
         action={
-          !isSalesOnly ? (
-            <Button
-              label={showAddForm ? t.close : t.addProduct}
-              tone={showAddForm ? 'soft' : 'primary'}
-              compact
-              onPress={() => setShowAddForm((prev) => !prev)}
-            />
-          ) : undefined
+          <View style={styles.row}>
+            {products.length > 0 && (
+              <Button
+                label={t.priceList}
+                tone="soft"
+                compact
+                onPress={() => void shareText(buildPriceListText(products, shop, lang), onError)}
+              />
+            )}
+            {!isSalesOnly && (
+              <Button
+                label={showAddForm ? t.close : t.addProduct}
+                tone={showAddForm ? 'soft' : 'primary'}
+                compact
+                onPress={() => setShowAddForm((prev) => !prev)}
+              />
+            )}
+          </View>
         }
       />
 
@@ -512,6 +545,32 @@ export function StockScreen({
           setLimit(PAGE_SIZE);
         }}
       />
+
+      {products.length > 0 && (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipStrip}>
+          {(
+            [
+              { key: 'all', label: `${t.stockAll} (${statusCounts.all})` },
+              { key: 'low', label: `${t.stockLow} (${statusCounts.low})` },
+              { key: 'out', label: `${t.stockOut} (${statusCounts.out})` },
+              { key: 'expiring', label: `${t.stockExpiring} (${statusCounts.expiring})` },
+            ] as const
+          ).map((chip) => (
+            <Pressable
+              key={chip.key}
+              style={[styles.filterChip, statusFilter === chip.key && styles.filterChipActive]}
+              onPress={() => {
+                setStatusFilter(chip.key);
+                setLimit(PAGE_SIZE);
+              }}
+            >
+              <Text style={[styles.filterChipText, statusFilter === chip.key && styles.filterChipTextActive]}>
+                {chip.label}
+              </Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+      )}
 
       {filterCategories.length > 2 && (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipStrip}>

@@ -17,6 +17,7 @@ import {
 import { StatusBar } from 'expo-status-bar';
 import { createAuthUseCases } from './src/application/authUseCases';
 import { createKhataUseCases } from './src/application/useCases';
+import { getFastMovingProducts } from './src/domain/calculations';
 import type { StaffRole } from './src/domain/types';
 import { AsyncStorageKhataRepository } from './src/infrastructure/asyncStorageRepo';
 import { AsyncPendingEmailStore } from './src/infrastructure/auth/asyncPendingEmailStore';
@@ -259,6 +260,10 @@ function AppContent() {
   const khata = useKhata(useCases, isSignedInOrGuest);
   const { snapshot, todaySummary } = khata;
   const isSalesOnly = activeRole === 'sales';
+  const fastMovingProducts = useMemo(
+    () => (snapshot ? getFastMovingProducts(snapshot, 6) : []),
+    [snapshot]
+  );
 
   useEffect(() => {
     AsyncStorage.getItem(LANG_STORAGE_KEY)
@@ -508,11 +513,13 @@ function AppContent() {
               lang={lang}
               shop={snapshot.shop}
               products={snapshot.products}
+              fastMovingProducts={fastMovingProducts}
               contacts={snapshot.contacts}
               dues={snapshot.dues}
               heldCarts={snapshot.heldCarts ?? []}
               activeRole={activeRole}
               lastSale={khata.lastSale}
+              lastQuotation={khata.lastQuotation}
               busy={khata.busy}
               onRecordSale={khata.recordSale}
               onRecordQuickSale={khata.recordQuickSale}
@@ -520,6 +527,7 @@ function AppContent() {
               onHoldCart={khata.holdCart}
               onDeleteHeldCart={khata.deleteHeldCart}
               onDismissReceipt={khata.dismissReceipt}
+              onDismissQuotation={khata.dismissQuotation}
               onError={khata.showError}
             />
           )}
@@ -528,6 +536,8 @@ function AppContent() {
               lang={lang}
               shop={snapshot.shop}
               quotations={snapshot.quotations ?? []}
+              contacts={snapshot.contacts}
+              dues={snapshot.dues}
               activeRole={activeRole}
               busy={khata.busy}
               onConvertToSale={khata.convertQuotationToSale}
@@ -552,19 +562,23 @@ function AppContent() {
           {snapshot && screen === 'due' && (
             <DueLedgerScreen
               lang={lang}
+              shop={snapshot.shop}
               snapshot={snapshot}
               dues={snapshot.dues}
               contacts={snapshot.contacts}
               shopName={snapshot.shop.shopName}
+              lastDuePayment={khata.lastDuePayment}
               busy={khata.busy}
               onCollectDue={khata.collectDue}
               onAddManualDue={khata.addManualDue}
+              onDismissDueReceipt={khata.dismissDueReceipt}
               onError={khata.showError}
             />
           )}
           {snapshot && todaySummary && screen === 'stock' && (
             <StockScreen
               lang={lang}
+              shop={snapshot.shop}
               shopName={snapshot.shop.shopName}
               products={snapshot.products}
               stockLogs={snapshot.stockLogs ?? []}

@@ -8,6 +8,8 @@ import {
   roundMoney,
 } from '../../domain/calculations';
 import type {
+  Contact,
+  Due,
   PaymentMethod,
   PaymentSplit,
   Quotation,
@@ -15,6 +17,7 @@ import type {
   ShopProfile,
   StaffRole,
 } from '../../domain/types';
+import { ContactPicker } from '../components/ContactPicker';
 import { MethodChips } from '../components/MethodChips';
 import {
   Badge,
@@ -34,6 +37,8 @@ interface Props {
   lang: Lang;
   shop: ShopProfile;
   quotations: Quotation[];
+  contacts: Contact[];
+  dues: Due[];
   activeRole?: StaffRole;
   busy?: boolean;
   onConvertToSale: (input: ConvertQuotationInput) => Promise<boolean>;
@@ -102,6 +107,8 @@ export function QuotesScreen({
   lang,
   shop,
   quotations,
+  contacts,
+  dues,
   activeRole = 'owner',
   busy = false,
   onConvertToSale,
@@ -121,6 +128,8 @@ export function QuotesScreen({
   const [splitEnabled, setSplitEnabled] = useState(false);
   const [secondMethod, setSecondMethod] = useState<PaymentMethod>('bkash');
   const [secondAmtInput, setSecondAmtInput] = useState('');
+  const [convertCustomer, setConvertCustomer] = useState('');
+  const [convertPhone, setConvertPhone] = useState('');
 
   const filtered = useMemo(
     () => quotations.filter((q) => q.status === filter),
@@ -134,6 +143,8 @@ export function QuotesScreen({
     setSplitEnabled(false);
     setSecondMethod('bkash');
     setSecondAmtInput('');
+    setConvertCustomer(quote.customerName ?? '');
+    setConvertPhone(quote.customerPhone ?? '');
   };
 
   const handleToggleSplit = () => {
@@ -189,6 +200,8 @@ export function QuotesScreen({
       paidAmount: totalPaid,
       paymentMethod: method,
       paymentSplits,
+      customerName: convertCustomer.trim() || undefined,
+      customerPhone: convertPhone.trim() || undefined,
     });
     if (ok) setConverting(null);
   };
@@ -223,6 +236,22 @@ export function QuotesScreen({
     const sum = (Number.isFinite(p) ? p : 0) + (Number.isFinite(s) ? s : 0);
     return Math.max(0, roundMoney(converting.totalAmount - sum));
   }, [converting, paidInput, splitEnabled, secondAmtInput]);
+
+  const creditAlert = useMemo(() => {
+    if (!converting || duePreview <= 0) return null;
+    const cname = (convertCustomer.trim() || converting.customerName?.trim() || '').toLowerCase();
+    if (!cname) return null;
+    const ct = contacts.find(
+      (x) => x.type === 'customer' && x.name.trim().toLowerCase() === cname
+    );
+    if (!ct?.creditLimit || ct.creditLimit <= 0) return null;
+    const existingDue =
+      dues.find((d) => d.type === 'customer' && d.partyName.trim().toLowerCase() === cname)
+        ?.amount ?? 0;
+    const projected = roundMoney(existingDue + duePreview);
+    if (projected <= ct.creditLimit) return null;
+    return { limit: ct.creditLimit, projected };
+  }, [converting, duePreview, convertCustomer, contacts, dues]);
 
   return (
     <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
@@ -380,6 +409,33 @@ export function QuotesScreen({
             {duePreview > 0 && (
               <Badge
                 label={`${formatTaka(duePreview)} will be added to Due Book`}
+                tone="danger"
+              />
+            )}
+            {duePreview > 0 && !converting.customerName && (
+              <>
+                <ContactPicker
+                  contacts={contacts}
+                  type="customer"
+                  value={convertCustomer}
+                  placeholder="Customer Name (required for due)"
+                  onChangeText={setConvertCustomer}
+                  onSelect={(ct) => {
+                    setConvertCustomer(ct.name);
+                    setConvertPhone(ct.phone);
+                  }}
+                />
+                <Input
+                  placeholder="Customer Phone (opt)"
+                  keyboardType="phone-pad"
+                  value={convertPhone}
+                  onChangeText={setConvertPhone}
+                />
+              </>
+            )}
+            {creditAlert && (
+              <Badge
+                label={`${t.overLimit}: ${formatTaka(creditAlert.projected)} / ${formatTaka(creditAlert.limit)}`}
                 tone="danger"
               />
             )}

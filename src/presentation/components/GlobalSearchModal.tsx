@@ -89,10 +89,10 @@ export function GlobalSearchModal({
         <EmptyState
           icon="⌕"
           title={t.searchEverything}
-          subtitle="Products, barcodes, customers, dues, invoices & quotations."
+          subtitle={t.searchHintSub}
         />
       ) : totalMatches === 0 ? (
-        <EmptyState icon="∅" title="No matches found" subtitle="Try a different keyword or phone number." />
+        <EmptyState icon="∅" title={t.noMatches} subtitle={t.tryDifferentSearch} />
       ) : (
         <>
           {results.products.length > 0 && (

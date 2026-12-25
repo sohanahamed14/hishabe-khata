@@ -1,6 +1,7 @@
 // LAYER 4: PRESENTATION — Opens the phone's own Dialer / SMS / WhatsApp / Share sheet.
 
 import { Alert, Linking, Platform, Share } from 'react-native';
+import { parseLocalizedNumber } from '../domain/calculations';
 
 function cleanPhone(phone: string): string {
   return phone.replace(/[^\d+]/g, '');
@@ -67,10 +68,7 @@ export async function shareText(
 }
 
 export function parseNumberInput(raw: string): number {
-  const cleaned = raw.trim().replace(/,/g, '');
-  if (!cleaned) return NaN;
-  const parsed = Number(cleaned);
-  return Number.isFinite(parsed) ? parsed : NaN;
+  return parseLocalizedNumber(raw);
 }
 
 // Cross-platform confirmation dialog (Alert.alert is a no-op on React Native Web).

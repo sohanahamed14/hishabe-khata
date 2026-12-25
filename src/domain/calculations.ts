@@ -6,6 +6,7 @@ import type {
   DailyTrendPoint,
   DashboardSummary,
   DeadStockItem,
+  DuePayment,
   EmiPlan,
   ExpenseBreakdownItem,
   ExpenseCategory,
@@ -41,6 +42,70 @@ export function roundQty(n: number): number {
   if (!Number.isFinite(n)) return 0;
   const r = Math.round(n * 1000) / 1000;
   return Object.is(r, -0) ? 0 : r;
+}
+
+const BN_DIGITS = '০১২৩৪৫৬৭৮৯';
+
+export function parseLocalizedNumber(raw: string): number {
+  let ascii = '';
+  for (const ch of raw) {
+    const idx = BN_DIGITS.indexOf(ch);
+    ascii += idx >= 0 ? String(idx) : ch;
+  }
+  const cleaned = ascii.replace(/[৳,\s]/g, '');
+  if (!cleaned) return NaN;
+  const parsed = Number(cleaned);
+  return Number.isFinite(parsed) ? parsed : NaN;
+}
+
+export function computeReturnSummary(
+  sale: Sale,
+  priorReturns: SaleReturn[],
+  returnItems: { productId: string; quantity: number; unitPrice: number }[]
+): { returnSubtotal: number; taxAmount: number } {
+  let prevReturnTotal = 0;
+  let prevTaxRefunded = 0;
+  const returnedMap = new Map<string, number>();
+
+  for (const r of priorReturns) {
+    prevReturnTotal = roundMoney(prevReturnTotal + r.returnSubtotal);
+    prevTaxRefunded = roundMoney(prevTaxRefunded + (r.taxAmount ?? 0));
+    for (const it of r.items) {
+      returnedMap.set(it.productId, roundQty((returnedMap.get(it.productId) ?? 0) + it.quantity));
+    }
+  }
+  for (const it of returnItems) {
+    returnedMap.set(it.productId, roundQty((returnedMap.get(it.productId) ?? 0) + it.quantity));
+  }
+
+  const maxRefundable = Math.max(0, roundMoney(sale.totalAmount - prevReturnTotal));
+  const remainingTax = Math.max(0, roundMoney((sale.taxAmount ?? 0) - prevTaxRefunded));
+  const allReturnedAfter =
+    sale.items.length > 0 &&
+    sale.items.every((it) => (returnedMap.get(it.productId) ?? 0) >= it.quantity);
+
+  if (allReturnedAfter) {
+    return {
+      returnSubtotal: maxRefundable,
+      taxAmount: Math.min(maxRefundable, remainingTax),
+    };
+  }
+
+  const rawReturnSubtotal = roundMoney(
+    returnItems.reduce((sum, it) => sum + it.quantity * it.unitPrice, 0)
+  );
+  const discountRatio =
+    sale.subtotal > 0 ? Math.max(0, (sale.subtotal - sale.discount) / sale.subtotal) : 1;
+  const discountedBase = roundMoney(rawReturnSubtotal * discountRatio);
+  const taxAmount =
+    sale.taxPercent && sale.taxPercent > 0 && remainingTax > 0
+      ? Math.min(remainingTax, roundMoney((discountedBase * sale.taxPercent) / 100))
+      : 0;
+  const returnSubtotal = Math.min(maxRefundable, roundMoney(discountedBase + taxAmount));
+  return {
+    returnSubtotal,
+    taxAmount: Math.min(taxAmount, returnSubtotal),
+  };
 }
 
 function compareIsoDesc(a: string, b: string): number {
@@ -1267,4 +1332,125 @@ export function buildExpensesCsv(snapshot: KhataSnapshot): string {
       .join(',')
   );
   return [header, ...rows].join('\n');
+}
+
+export function buildDuePaymentReceiptText(
+  payment: DuePayment,
+  remainingAfter: number,
+  shop: ShopProfile,
+  lang: 'en' | 'bn' = 'en'
+): string {
+  const safeRemaining = Math.max(0, roundMoney(remainingAfter));
+  const previousBalance = roundMoney(safeRemaining + payment.amount);
+  const method = (payment.paymentMethod ?? 'cash').toUpperCase();
+  const dt = formatDate(payment.createdAt);
+  const isCustomer = payment.type === 'customer';
+
+  if (lang === 'bn') {
+    const title = isCustomer ? 'বাকি পরিশোধের রসিদ' : 'সাপ্লায়ার পেমেন্ট রসিদ';
+    const lines = [
+      shop.shopName,
+      shop.phone ? `ফোন: ${shop.phone}` : '',
+      `${title}  তারিখ: ${dt}`,
+      '--------------------------',
+      `${isCustomer ? 'কাস্টমার' : 'সাপ্লায়ার'}: ${payment.partyName}`,
+      `পূর্বের বাকি: ${formatTaka(previousBalance)}`,
+      `পরিশোধ (${method}): ${formatTaka(payment.amount)}`,
+      safeRemaining <= 0
+        ? 'অবশিষ্ট বাকি: ৳0 (সম্পূর্ণ পরিশোধিত ✓)'
+        : `অবশিষ্ট বাকি: ${formatTaka(safeRemaining)}`,
+      '--------------------------',
+      'ধন্যবাদ!',
+    ];
+    return lines.filter((line) => line !== '').join('\n');
+  }
+
+  const title = isCustomer ? 'DUE PAYMENT RECEIPT' : 'SUPPLIER PAYMENT RECEIPT';
+  const lines = [
+    shop.shopName,
+    shop.phone ? `Tel: ${shop.phone}` : '',
+    `${title}  Date: ${dt}`,
+    '--------------------------',
+    `${isCustomer ? 'Customer' : 'Supplier'}: ${payment.partyName}`,
+    `Previous Balance: ${formatTaka(previousBalance)}`,
+    `Paid (${method}): ${formatTaka(payment.amount)}`,
+    safeRemaining <= 0
+      ? 'Remaining Balance: ৳0 (SETTLED IN FULL ✓)'
+      : `Remaining Balance: ${formatTaka(safeRemaining)}`,
+    '--------------------------',
+    'Thank you!',
+  ];
+  return lines.filter((line) => line !== '').join('\n');
+}
+
+export function buildPriceListText(
+  products: Product[],
+  shop: ShopProfile,
+  lang: 'en' | 'bn' = 'en'
+): string {
+  const inStock = products.filter((p) => p.stock > 0);
+  const dt = formatDate(new Date().toISOString());
+  const header =
+    lang === 'bn'
+      ? [
+          `${shop.shopName} — মূল্য তালিকা (${dt})`,
+          shop.phone ? `ফোন: ${shop.phone}` : '',
+          '--------------------------',
+        ].filter(Boolean)
+      : [
+          `${shop.shopName} — Price List (${dt})`,
+          shop.phone ? `Tel: ${shop.phone}` : '',
+          '--------------------------',
+        ].filter(Boolean);
+
+  if (inStock.length === 0) {
+    header.push(lang === 'bn' ? 'বর্তমানে কোনো পণ্য স্টকে নেই।' : 'No in-stock products available.');
+    return header.join('\n');
+  }
+
+  const grouped = new Map<string, Product[]>();
+  for (const p of inStock) {
+    const cat = p.category?.trim() || 'General';
+    const arr = grouped.get(cat) ?? [];
+    arr.push(p);
+    grouped.set(cat, arr);
+  }
+
+  const lines = [...header];
+  const sortedCats = [...grouped.keys()].sort((a, b) => a.localeCompare(b));
+  for (const cat of sortedCats) {
+    lines.push(`[${cat}]`);
+    const items = grouped.get(cat)!.sort((a, b) => a.name.localeCompare(b.name));
+    for (const p of items) {
+      lines.push(`• ${p.name} — ${formatTaka(p.sellPrice)} / ${p.unit ?? 'pcs'}`);
+    }
+  }
+  return lines.join('\n');
+}
+
+export function getFastMovingProducts(
+  snapshot: KhataSnapshot,
+  limit = 6,
+  now: Date = new Date()
+): Product[] {
+  const stats = new Map<string, { qty: number; revenue: number }>();
+  for (const sale of snapshot.sales) {
+    if (sale.voided || !inPeriod(sale.createdAt, 'month', now)) continue;
+    for (const item of sale.items) {
+      const prev = stats.get(item.productId) ?? { qty: 0, revenue: 0 };
+      prev.qty = roundQty(prev.qty + item.quantity);
+      prev.revenue = roundMoney(prev.revenue + item.unitPrice * item.quantity);
+      stats.set(item.productId, prev);
+    }
+  }
+
+  return snapshot.products
+    .filter((p) => p.stock > 0 && (stats.get(p.id)?.qty ?? 0) > 0)
+    .sort((a, b) => {
+      const sa = stats.get(a.id)!;
+      const sb = stats.get(b.id)!;
+      if (sb.qty !== sa.qty) return sb.qty - sa.qty;
+      return sb.revenue - sa.revenue;
+    })
+    .slice(0, limit);
 }
