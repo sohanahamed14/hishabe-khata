@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import {
   buildDayEndTallyText,
+  computeDueEmis,
   computeGrowthComparison,
   computeOverdueDuesSummary,
   describeSale,
@@ -42,14 +43,20 @@ export type ScreenKey =
   | 'trash'
   | 'settings';
 
+export interface NavOptions {
+  stockFilter?: 'all' | 'low' | 'out' | 'expiring';
+  dueSort?: 'highest' | 'oldest' | 'recent';
+}
+
 interface Props {
   lang: Lang;
   activeRole: StaffRole;
   snapshot: KhataSnapshot;
+  dayKey?: string;
   dailySalesTarget: number;
   summary: DashboardSummary;
   sales: Sale[];
-  onNavigate: (screen: ScreenKey) => void;
+  onNavigate: (screen: ScreenKey, opts?: NavOptions) => void;
   onError: (msg: string) => void;
 }
 
@@ -243,6 +250,7 @@ export function HomeScreen({
   lang,
   activeRole,
   snapshot,
+  dayKey,
   dailySalesTarget,
   summary,
   sales,
@@ -257,8 +265,9 @@ export function HomeScreen({
 
   const targetPct =
     dailySalesTarget > 0 ? Math.min(100, Math.round((summary.totalSales / dailySalesTarget) * 100)) : 0;
-  const overdue = useMemo(() => computeOverdueDuesSummary(snapshot, 7), [snapshot]);
-  const growth = useMemo(() => computeGrowthComparison(snapshot), [snapshot]);
+  const overdue = useMemo(() => computeOverdueDuesSummary(snapshot, 7), [snapshot, dayKey]);
+  const dueEmis = useMemo(() => computeDueEmis(snapshot), [snapshot, dayKey]);
+  const growth = useMemo(() => computeGrowthComparison(snapshot), [snapshot, dayKey]);
   const openQuotesCount = useMemo(
     () => (snapshot.quotations ?? []).filter((q) => q.status === 'open').length,
     [snapshot.quotations]
@@ -280,7 +289,7 @@ export function HomeScreen({
       { key: 'stock', label: t.stock, badge: 'STK', bg: c.successSoft, fg: c.success, count: summary.lowStockCount },
       { key: 'quotes', label: t.quotes, badge: 'QTE', bg: c.purpleSoft, fg: c.purple, count: openQuotesCount },
       { key: 'cashBox', label: t.cashBox, badge: 'CASH', bg: c.tealSoft, fg: c.teal },
-      { key: 'emi', label: t.emi, badge: 'EMI', bg: c.purpleSoft, fg: c.purple },
+      { key: 'emi', label: t.emi, badge: 'EMI', bg: c.purpleSoft, fg: c.purple, count: dueEmis.count },
       { key: 'expense', label: t.expense, badge: 'EXP', bg: c.orangeSoft, fg: c.orange },
       { key: 'staff', label: t.staff, badge: 'TEAM', bg: c.blueSoft, fg: c.blue },
       { key: 'contact', label: t.contact, badge: 'CRM', bg: c.pinkSoft, fg: c.pink },
@@ -289,7 +298,7 @@ export function HomeScreen({
       { key: 'calculator', label: t.calculator, badge: 'CALC', bg: c.warningSoft, fg: c.warning },
     ];
     return all.filter((item) => !(isSalesOnly && item.ownerOnly));
-  }, [t, c, isSalesOnly, snapshot.dues.length, summary.lowStockCount, openQuotesCount]);
+  }, [t, c, isSalesOnly, snapshot.dues.length, summary.lowStockCount, openQuotesCount, dueEmis.count]);
 
   const recent = useMemo(() => sales.filter((s) => !s.voided).slice(0, 5), [sales]);
 
@@ -478,12 +487,24 @@ export function HomeScreen({
           {overdue.count > 0 && (
             <Pressable
               style={[styles.bannerBase, { backgroundColor: c.dangerSoft, borderColor: c.danger }]}
-              onPress={() => onNavigate('due')}
+              onPress={() => onNavigate('due', { dueSort: 'oldest' })}
             >
               <Text style={[styles.bannerText, { color: c.danger }]} numberOfLines={1}>
                 ! {overdue.count} ({formatTaka(overdue.totalAmount)}) {t.overdueAlert}
               </Text>
               <Text style={[styles.bannerArrow, { color: c.danger }]}>→</Text>
+            </Pressable>
+          )}
+
+          {dueEmis.count > 0 && (
+            <Pressable
+              style={[styles.bannerBase, { backgroundColor: c.purpleSoft, borderColor: c.purple }]}
+              onPress={() => onNavigate('emi')}
+            >
+              <Text style={[styles.bannerText, { color: c.purple }]} numberOfLines={1}>
+                ! {dueEmis.count} ({formatTaka(dueEmis.totalDueAmount)}) {t.emiDueAlert}
+              </Text>
+              <Text style={[styles.bannerArrow, { color: c.purple }]}>→</Text>
             </Pressable>
           )}
 
@@ -514,7 +535,7 @@ export function HomeScreen({
           {summary.lowStockCount > 0 && (
             <Pressable
               style={[styles.bannerBase, { backgroundColor: c.dangerSoft, borderColor: c.danger }]}
-              onPress={() => onNavigate('stock')}
+              onPress={() => onNavigate('stock', { stockFilter: 'low' })}
             >
               <Text style={[styles.bannerText, { color: c.danger }]} numberOfLines={1}>
                 ! {summary.lowStockCount} {t.lowStockAlert}
@@ -526,7 +547,7 @@ export function HomeScreen({
           {(summary.expiredCount > 0 || summary.expiringSoonCount > 0) && (
             <Pressable
               style={[styles.bannerBase, { backgroundColor: c.warningSoft, borderColor: c.warning }]}
-              onPress={() => onNavigate('stock')}
+              onPress={() => onNavigate('stock', { stockFilter: 'expiring' })}
             >
               <Text style={[styles.bannerText, { color: c.warning }]} numberOfLines={1}>
                 ! {summary.expiredCount + summary.expiringSoonCount} {t.expiryAlert}

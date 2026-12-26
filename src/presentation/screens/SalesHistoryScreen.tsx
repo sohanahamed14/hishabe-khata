@@ -1,5 +1,5 @@
 import React, { memo, useCallback, useMemo, useState } from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
 import type { ReturnSaleInput } from '../../application/useCases';
 import {
   buildReceiptText,
@@ -25,7 +25,7 @@ import {
   SegmentedControl,
   SheetModal,
 } from '../components/ui';
-import { confirmAction, parseNumberInput, shareText } from '../contactActions';
+import { confirmAction, openWhatsApp, parseNumberInput, shareText } from '../contactActions';
 import { copy, type Lang } from '../i18n';
 import { radius, shadows, tabularNums, useThemedStyles, type Palette } from '../theme';
 
@@ -39,6 +39,7 @@ interface Props {
   busy?: boolean;
   onVoid: (saleId: string) => Promise<boolean>;
   onReturnSale: (input: ReturnSaleInput) => Promise<boolean>;
+  onRepeatSale?: (sale: Sale) => void;
   onError: (msg: string) => void;
 }
 
@@ -78,6 +79,25 @@ const createStyles = (c: Palette, isDark: boolean) => ({
   },
   refundLabel: { fontSize: 13, fontWeight: '700' as const, color: c.inkMuted },
   refundVal: { fontSize: 18, fontWeight: '900' as const, color: c.blue, ...tabularNums },
+  detailBox: {
+    backgroundColor: c.surfaceAlt,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: c.border,
+    padding: 12,
+    gap: 6,
+  },
+  detailLine: {
+    flexDirection: 'row' as const,
+    justifyContent: 'space-between' as const,
+    alignItems: 'center' as const,
+    gap: 8,
+  },
+  detailItemText: { flex: 1, fontSize: 13, color: c.ink, fontWeight: '600' as const },
+  detailAmt: { fontSize: 13, color: c.ink, fontWeight: '800' as const, ...tabularNums },
+  detailTotal: { fontSize: 15, color: c.success, fontWeight: '900' as const, ...tabularNums },
+  detailSectionTitle: { fontSize: 11, fontWeight: '800' as const, color: c.muted, letterSpacing: 0.4, marginTop: 4 },
+  divider: { height: 1, backgroundColor: c.border, marginVertical: 2 },
 });
 
 const SaleHistoryRow = memo(function SaleHistoryRow({
@@ -92,6 +112,7 @@ const SaleHistoryRow = memo(function SaleHistoryRow({
   onShare,
   onReturn,
   onVoid,
+  onInspect,
 }: {
   sale: Sale;
   returnedTotal: number;
@@ -104,6 +125,7 @@ const SaleHistoryRow = memo(function SaleHistoryRow({
   onShare: (sale: Sale) => void;
   onReturn: (sale: Sale) => void;
   onVoid: (sale: Sale) => void;
+  onInspect: (sale: Sale) => void;
 }) {
   const styles = useThemedStyles(createStyles);
   const methodTag =
@@ -113,7 +135,7 @@ const SaleHistoryRow = memo(function SaleHistoryRow({
 
   return (
     <Card style={sale.voided ? styles.cardVoided : undefined}>
-      <View style={styles.top}>
+      <Pressable style={styles.top} onPress={() => onInspect(sale)}>
         <View style={styles.flex}>
           <Text style={[styles.title, sale.voided && styles.strike]} numberOfLines={1}>
             {describeSale(sale)}
@@ -139,7 +161,7 @@ const SaleHistoryRow = memo(function SaleHistoryRow({
             <Badge label="PAID" tone="success" />
           )}
         </View>
-      </View>
+      </Pressable>
 
       <View style={styles.actions}>
         <Button style={styles.flex} label="Receipt" tone="soft" compact onPress={() => onShare(sale)} />
@@ -175,6 +197,7 @@ export function SalesHistoryScreen({
   busy = false,
   onVoid,
   onReturnSale,
+  onRepeatSale,
   onError,
 }: Props) {
   const t = copy[lang];
@@ -183,6 +206,7 @@ export function SalesHistoryScreen({
   const [filter, setFilter] = useState<SaleFilter>('all');
   const [limit, setLimit] = useState(PAGE_SIZE);
 
+  const [detailSale, setDetailSale] = useState<Sale | null>(null);
   const [returningSale, setReturningSale] = useState<Sale | null>(null);
   const [returnQtyMap, setReturnQtyMap] = useState<Record<string, string>>({});
   const [refundMethod, setRefundMethod] = useState<PaymentMethod>('cash');
@@ -362,6 +386,7 @@ export function SalesHistoryScreen({
                 onShare={handleShareReceipt}
                 onReturn={openReturnModal}
                 onVoid={confirmVoid}
+                onInspect={setDetailSale}
               />
             );
           })}
@@ -372,6 +397,144 @@ export function SalesHistoryScreen({
           />
         </>
       )}
+
+      <SheetModal
+        visible={Boolean(detailSale)}
+        title={detailSale ? `${t.invoiceDetails} #${detailSale.id.slice(-6).toUpperCase()}` : t.invoiceDetails}
+        onClose={() => setDetailSale(null)}
+      >
+        {detailSale && (() => {
+          const stats = returnStatsBySale.get(detailSale.id);
+          const linkedReturns = (snapshot.saleReturns ?? []).filter((r) => r.saleId === detailSale.id);
+          const netDue = Math.max(0, roundMoney(detailSale.dueAmount - (stats?.dueReduced ?? 0)));
+          const receipt = buildReceiptText(detailSale, snapshot.shop, lang);
+          const canRepeat =
+            Boolean(onRepeatSale) &&
+            !detailSale.voided &&
+            detailSale.items.some((it) => it.productId !== 'quick_tally');
+          const splitLabel =
+            detailSale.paymentSplits && detailSale.paymentSplits.length > 1
+              ? detailSale.paymentSplits
+                  .map((sp) => `${sp.method.toUpperCase()} ${formatTaka(sp.amount)}`)
+                  .join(' + ')
+              : detailSale.paymentMethod.toUpperCase();
+
+          return (
+            <>
+              <View style={styles.detailLine}>
+                <Text style={styles.meta}>
+                  {formatDate(detailSale.createdAt)}
+                  {detailSale.customerName ? ` • ${detailSale.customerName}` : ' • Walk-in'}
+                  {detailSale.customerPhone ? ` (${detailSale.customerPhone})` : ''}
+                </Text>
+                {detailSale.voided ? (
+                  <Badge label="VOIDED" tone="danger" />
+                ) : isFullyReturned(detailSale) ? (
+                  <Badge label={t.fullyReturned} tone="purple" />
+                ) : (stats?.total ?? 0) > 0 ? (
+                  <Badge label={`RET -${formatTaka(stats!.total)}`} tone="purple" />
+                ) : netDue > 0 ? (
+                  <Badge label={`DUE ${formatTaka(netDue)}`} tone="warning" />
+                ) : (
+                  <Badge label="PAID" tone="success" />
+                )}
+              </View>
+
+              <View style={styles.detailBox}>
+                {detailSale.items.map((it, idx) => (
+                  <View key={`${it.productId}_${idx}`} style={styles.detailLine}>
+                    <Text style={styles.detailItemText} numberOfLines={1}>
+                      {it.productName} ({it.quantity}
+                      {it.unit ? ` ${it.unit}` : ''} × {formatTaka(it.unitPrice)})
+                    </Text>
+                    <Text style={styles.detailAmt}>{formatTaka(roundMoney(it.quantity * it.unitPrice))}</Text>
+                  </View>
+                ))}
+                <View style={styles.divider} />
+                <View style={styles.detailLine}>
+                  <Text style={styles.meta}>Subtotal</Text>
+                  <Text style={styles.detailAmt}>{formatTaka(detailSale.subtotal)}</Text>
+                </View>
+                {detailSale.discount > 0 && (
+                  <View style={styles.detailLine}>
+                    <Text style={styles.meta}>Discount</Text>
+                    <Text style={styles.detailAmt}>-{formatTaka(detailSale.discount)}</Text>
+                  </View>
+                )}
+                {detailSale.taxAmount && detailSale.taxAmount > 0 ? (
+                  <View style={styles.detailLine}>
+                    <Text style={styles.meta}>VAT/Tax ({detailSale.taxPercent ?? 0}%)</Text>
+                    <Text style={styles.detailAmt}>+{formatTaka(detailSale.taxAmount)}</Text>
+                  </View>
+                ) : null}
+                <View style={styles.detailLine}>
+                  <Text style={styles.title}>Total</Text>
+                  <Text style={styles.detailTotal}>{formatTaka(detailSale.totalAmount)}</Text>
+                </View>
+                <View style={styles.detailLine}>
+                  <Text style={styles.meta}>Paid ({splitLabel})</Text>
+                  <Text style={styles.detailAmt}>{formatTaka(detailSale.paidAmount)}</Text>
+                </View>
+                {netDue > 0 && (
+                  <View style={styles.detailLine}>
+                    <Text style={styles.meta}>Net Due</Text>
+                    <Text style={styles.detailAmt}>{formatTaka(netDue)}</Text>
+                  </View>
+                )}
+              </View>
+
+              {linkedReturns.length > 0 && (
+                <>
+                  <Text style={styles.detailSectionTitle}>
+                    RETURNS ({linkedReturns.length})
+                  </Text>
+                  <View style={styles.detailBox}>
+                    {linkedReturns.map((r) => (
+                      <View key={r.id} style={styles.detailLine}>
+                        <Text style={styles.detailItemText} numberOfLines={1}>
+                          {formatDate(r.createdAt)} • {r.items.map((x) => `${x.productName} ×${x.quantity}`).join(', ')}
+                          {r.reason ? ` (${r.reason})` : ''}
+                        </Text>
+                        <Text style={styles.detailAmt}>-{formatTaka(r.returnSubtotal)}</Text>
+                      </View>
+                    ))}
+                  </View>
+                </>
+              )}
+
+              <View style={styles.actions}>
+                <Button
+                  style={styles.flex}
+                  label={t.shareReceipt}
+                  tone="soft"
+                  compact
+                  onPress={() => void shareText(receipt, onError)}
+                />
+                {detailSale.customerPhone ? (
+                  <Button
+                    style={styles.flex}
+                    label="WhatsApp"
+                    tone="success"
+                    compact
+                    onPress={() => void openWhatsApp(detailSale.customerPhone!, receipt, onError)}
+                  />
+                ) : null}
+              </View>
+              {canRepeat && (
+                <Button
+                  label={t.repeatSale}
+                  tone="primary"
+                  onPress={() => {
+                    const target = detailSale;
+                    setDetailSale(null);
+                    onRepeatSale?.(target);
+                  }}
+                />
+              )}
+            </>
+          );
+        })()}
+      </SheetModal>
 
       <SheetModal
         visible={Boolean(returningSale)}

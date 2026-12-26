@@ -2,7 +2,11 @@
 
 Offline-first SME shop & ledger mobile app (**Android**, **iOS**, and **Web**) built with **Expo + TypeScript** using a 4-layer **Clean Architecture** (`domain` → `application` → `infrastructure` → `presentation`). Zero paid APIs required.
 
-## Features (v2.1.0)
+## Features (v2.2.0)
+- **Invoice Details & 1-Tap Repeat Order:** Tap any sale in **Sales History** to inspect full itemized details, split payments, linked returns, WhatsApp receipt share, and **Repeat in POS** (loads items & bargained prices straight into a new cart).
+- **EMI Due Alerts, Filters & Badges:** Home dashboard shows a live **Due / Overdue EMI** alert banner + badge count on the EMI tile; **EMI screen** adds **`All` / `Due Now` / `Settled`** filter tabs and `OVERDUE` / `DUE TODAY` badges.
+- **Deep-Filter Navigation & Midnight Refresh:** Home alerts jump straight into filtered views (**Overdue Dues** sorted oldest-first, **Low Stock**, **Expiring Stock**); Home & Reports refresh cleanly across midnight via `dayKey`.
+- **Day-End Tally, Purchase Audit Logs & Fixes:** Day-End Tally (EN/বাংলা) now includes today's **EMI Collected** & **Supplier Paid**; single/bulk purchases & undo purchase write `stockLogs` audit entries; `voidSale` cleanly reopens linked converted quotations; walk-in due receipts keep phone numbers after full settlement; **Quick Tally** checks credit limits; **Save Quote** adds `+3d`/`+7d`/`+15d`/`+30d` presets; **Calculator** adds 1-tap `Use as Bill` & prevents leading-zero duplicates.
 - **Due Payment Receipts & Quick Settle Chips:** Auto-popup bilingual **EN / বাংলা** payment receipt after collecting customer due or paying a supplier (previous balance, paid amount + wallet, remaining balance / `SETTLED IN FULL`), with 1-tap Share & WhatsApp; quick **`25%` / `50%` / `Full`** chips in Due Book.
 - **Shareable Price List & Stock Status Filters:** 1-tap bilingual **Price List** share (in-stock items grouped by category, cost price never exposed) and **`All` / `Low` / `Out` / `Expiring`** filter chips with live counts in Stock.
 - **POS Fast-Moving Strip & Bangla Digit Input:** Compact horizontal **Fast Moving** chip strip (top 30-day sellers) above the POS catalog; all numeric inputs accept Bengali digits (`০–৯`), `৳`, and commas; held bills now preserve bargained unit prices and include discount/VAT in totals.

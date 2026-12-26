@@ -673,7 +673,7 @@ export function createKhataUseCases(repo: KhataRepository) {
           totalAmount,
           paidAmount,
           dueAmount,
-          paymentMethod: input.paymentMethod,
+          paymentMethod: cleanMethod(input.paymentMethod),
           customerName,
           customerPhone,
           voided: false,
@@ -739,7 +739,12 @@ export function createKhataUseCases(repo: KhataRepository) {
         }
 
         const sales = snapshot.sales.map((s) => (s.id === saleId ? { ...s, voided: true } : s));
-        const next: KhataSnapshot = { ...snapshot, products, dues, sales };
+        const quotations = (snapshot.quotations ?? []).map((q) =>
+          q.convertedSaleId === saleId
+            ? { ...q, status: 'open' as const, convertedSaleId: undefined }
+            : q
+        );
+        const next: KhataSnapshot = { ...snapshot, products, dues, sales, quotations };
         await repo.save(next);
         return next;
       });
@@ -931,11 +936,24 @@ export function createKhataUseCases(repo: KhataRepository) {
               )
             : snapshot.dues;
 
+        const stockLog: StockLog = {
+          id: makeId('sl'),
+          productId: product.id,
+          productName: product.name,
+          unit: product.unit,
+          delta: quantity,
+          reason: 'restock',
+          note: `Purchase: ${supplierName}`,
+          costImpact: 0,
+          createdAt: now,
+        };
+
         const next: KhataSnapshot = {
           ...snapshot,
           products,
           dues,
           purchases: [purchase, ...snapshot.purchases],
+          stockLogs: [stockLog, ...(snapshot.stockLogs ?? [])],
         };
         await repo.save(next);
         return next;
@@ -980,6 +998,7 @@ export function createKhataUseCases(repo: KhataRepository) {
         const addedQtyByProd = new Map<string, number>();
         const latestCostByProd = new Map<string, number>();
 
+        const newStockLogs: StockLog[] = [];
         for (const line of prepared) {
           const linePaid = roundMoney(Math.min(remainingPaid, line.totalCost));
           remainingPaid = roundMoney(Math.max(0, remainingPaid - linePaid));
@@ -993,6 +1012,17 @@ export function createKhataUseCases(repo: KhataRepository) {
             totalCost: line.totalCost,
             paidAmount: linePaid,
             paymentMethod: method,
+            createdAt: now,
+          });
+          newStockLogs.push({
+            id: makeId('sl'),
+            productId: line.product.id,
+            productName: line.product.name,
+            unit: line.product.unit,
+            delta: line.quantity,
+            reason: 'restock',
+            note: `Purchase: ${supplierName}`,
+            costImpact: 0,
             createdAt: now,
           });
           addedQtyByProd.set(
@@ -1030,6 +1060,7 @@ export function createKhataUseCases(repo: KhataRepository) {
           products,
           dues,
           purchases: [...newPurchases.reverse(), ...snapshot.purchases],
+          stockLogs: [...newStockLogs.reverse(), ...(snapshot.stockLogs ?? [])],
         };
         await repo.save(next);
         return next;
@@ -1069,11 +1100,28 @@ export function createKhataUseCases(repo: KhataRepository) {
                 .filter((d) => d.amount > 0)
             : snapshot.dues;
 
+        const extraLogs: StockLog[] = product
+          ? [
+              {
+                id: makeId('sl'),
+                productId: product.id,
+                productName: product.name,
+                unit: product.unit,
+                delta: -pur.quantity,
+                reason: 'recount',
+                note: `Undo purchase: ${pur.supplierName}`,
+                costImpact: 0,
+                createdAt: now,
+              },
+            ]
+          : [];
+
         const next: KhataSnapshot = {
           ...snapshot,
           products,
           dues,
           purchases: snapshot.purchases.filter((p) => p.id !== purchaseId),
+          stockLogs: [...extraLogs, ...(snapshot.stockLogs ?? [])],
         };
         await repo.save(next);
         return next;
@@ -1309,6 +1357,7 @@ export function createKhataUseCases(repo: KhataRepository) {
               id: makeId('dp'),
               dueId: target.id,
               partyName: target.partyName,
+              phone: target.phone || findPhone(snapshot, target.partyName, target.type) || undefined,
               type: target.type,
               amount: payAmt,
               paymentMethod: cleanMethod(input.paymentMethod),

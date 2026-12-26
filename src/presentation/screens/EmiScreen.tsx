@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import type { CreateEmiInput, UpdateEmiInput } from '../../application/useCases';
 import {
@@ -7,6 +7,7 @@ import {
   formatTaka,
   getEmiRemaining,
   getNextEmiDueDate,
+  toLocalDateKey,
 } from '../../domain/calculations';
 import type { Contact, EmiPlan, PaymentMethod, StaffRole } from '../../domain/types';
 import { ContactPicker } from '../components/ContactPicker';
@@ -19,6 +20,7 @@ import {
   HeroCard,
   Input,
   SectionHeader,
+  SegmentedControl,
   SheetModal,
 } from '../components/ui';
 import { confirmAction, openCall, openSms, openWhatsApp, parseNumberInput } from '../contactActions';
@@ -62,6 +64,7 @@ export function EmiScreen({
   const styles = useThemedStyles(createStyles);
   const t = copy[lang];
   const isSalesOnly = activeRole === 'sales';
+  const [emiFilter, setEmiFilter] = useState<'all' | 'due' | 'settled'>('all');
   const [showCreate, setShowCreate] = useState(plans.length === 0);
   const [customerName, setCustomerName] = useState('');
   const [phone, setPhone] = useState('');
@@ -171,6 +174,16 @@ export function EmiScreen({
   };
 
   const activeCount = plans.filter((p) => getEmiRemaining(p) > 0).length;
+  const todayKey = toLocalDateKey();
+  const visiblePlans = useMemo(() => {
+    if (emiFilter === 'all') return plans;
+    return plans.filter((p) => {
+      const rem = getEmiRemaining(p);
+      if (emiFilter === 'settled') return rem <= 0;
+      const nextDue = getNextEmiDueDate(p);
+      return rem > 0 && Boolean(nextDue && nextDue <= todayKey);
+    });
+  }, [plans, emiFilter, todayKey]);
 
   return (
     <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
@@ -262,14 +275,30 @@ export function EmiScreen({
         </Card>
       )}
 
-      {plans.length === 0 ? (
+      {plans.length > 0 && (
+        <SegmentedControl<'all' | 'due' | 'settled'>
+          value={emiFilter}
+          onChange={setEmiFilter}
+          options={[
+            { key: 'all', label: t.emiAll },
+            { key: 'due', label: t.emiDueNow },
+            { key: 'settled', label: t.emiSettled },
+          ]}
+        />
+      )}
+
+      {visiblePlans.length === 0 ? (
         <EmptyState
           icon="📅"
-          title="No EMI plans yet"
-          subtitle="Create an installment plan to track monthly collections."
+          title={plans.length === 0 ? 'No EMI plans yet' : 'No matching EMI plans'}
+          subtitle={
+            plans.length === 0
+              ? 'Create an installment plan to track monthly collections.'
+              : 'Switch filter to see other plans.'
+          }
         />
       ) : (
-        plans.map((plan) => {
+        visiblePlans.map((plan) => {
           const remaining = getEmiRemaining(plan);
           const nextDue = getNextEmiDueDate(plan);
           const settled = remaining <= 0;
@@ -305,7 +334,14 @@ export function EmiScreen({
                   {settled ? (
                     <Badge label="PAID" tone="success" />
                   ) : (
-                    <Text style={styles.planRemain}>{formatTaka(remaining)}</Text>
+                    <>
+                      <Text style={styles.planRemain}>{formatTaka(remaining)}</Text>
+                      {nextDue && nextDue < todayKey ? (
+                        <Badge label={t.overdue} tone="danger" />
+                      ) : nextDue && nextDue === todayKey ? (
+                        <Badge label={t.dueToday} tone="warning" />
+                      ) : null}
+                    </>
                   )}
                   {!isSalesOnly && (
                     <Button label={t.edit} tone="soft" compact onPress={() => openEdit(plan)} />

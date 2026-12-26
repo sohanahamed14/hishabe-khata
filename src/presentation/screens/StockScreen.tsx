@@ -1,4 +1,4 @@
-import React, { memo, useCallback, useMemo, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import type {
   AddProductInput,
@@ -52,6 +52,7 @@ interface Props {
   stockValue: number;
   stockLoss: number;
   activeRole: StaffRole;
+  initialStatusFilter?: 'all' | 'low' | 'out' | 'expiring';
   busy?: boolean;
   onRestock: (input: RestockInput) => Promise<boolean>;
   onAdjustStock: (input: AdjustStockInput) => Promise<boolean>;
@@ -137,6 +138,7 @@ export function StockScreen({
   stockValue,
   stockLoss,
   activeRole,
+  initialStatusFilter,
   busy = false,
   onRestock,
   onAdjustStock,
@@ -158,8 +160,17 @@ export function StockScreen({
   const [showLogsModal, setShowLogsModal] = useState(false);
   const [query, setQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'low' | 'out' | 'expiring'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'low' | 'out' | 'expiring'>(
+    initialStatusFilter ?? 'all'
+  );
   const [limit, setLimit] = useState(PAGE_SIZE);
+
+  useEffect(() => {
+    if (initialStatusFilter) {
+      setStatusFilter(initialStatusFilter);
+      setLimit(PAGE_SIZE);
+    }
+  }, [initialStatusFilter]);
 
   // Add form
   const [name, setName] = useState('');

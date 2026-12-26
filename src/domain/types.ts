@@ -121,6 +121,7 @@ export interface DuePayment {
   id: string;
   dueId: string;
   partyName: string;
+  phone?: string;
   type: ContactType;
   amount: number;
   paymentMethod?: PaymentMethod;

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { formatTaka, roundMoney } from '../../domain/calculations';
-import { Badge, Card, Input } from '../components/ui';
+import { Badge, Button, Card, Input } from '../components/ui';
 import { parseNumberInput } from '../contactActions';
 import { copy, type Lang } from '../i18n';
 import { radius, shadows, tabularNums, useThemedStyles, type Palette } from '../theme';
@@ -135,6 +135,7 @@ const createStyles = (c: Palette, isDark: boolean) => ({
   keyTextClear: { color: c.danger, fontWeight: '900' as const },
   keyTextEq: { color: '#0B1220', fontWeight: '900' as const, fontSize: 22 },
   cardTitle: { fontSize: 14, fontWeight: '800' as const, color: c.ink },
+  cardHeaderRow: { flexDirection: 'row' as const, justifyContent: 'space-between' as const, alignItems: 'center' as const, gap: 8 },
 });
 
 export function CalculatorScreen({ lang = 'en' }: { lang?: Lang }) {
@@ -179,6 +180,10 @@ export function CalculatorScreen({ lang = 'en' }: { lang?: Lang }) {
       }
       if (key === '00' && (!prev || BINARY_OPS.has(last))) {
         return `${prev}0`;
+      }
+      if (key === '0') {
+        const lastSegment = prev.split(/[÷×−+%]/).pop() ?? '';
+        if (lastSegment === '0') return prev;
       }
       if (key === '%') {
         if (!prev || BINARY_OPS.has(last) || last === '.') return prev;
@@ -242,7 +247,17 @@ export function CalculatorScreen({ lang = 'en' }: { lang?: Lang }) {
       </View>
 
       <Card>
-        <Text style={styles.cardTitle}>{t.quickChange}</Text>
+        <View style={styles.cardHeaderRow}>
+          <Text style={styles.cardTitle}>{t.quickChange}</Text>
+          {preview && preview !== 'Error' && Number(preview) > 0 && (
+            <Button
+              label={t.useAsBill}
+              tone="soft"
+              compact
+              onPress={() => setBill(preview)}
+            />
+          )}
+        </View>
         <View style={styles.keyRow}>
           <Input
             style={styles.flex}

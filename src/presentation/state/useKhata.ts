@@ -209,12 +209,13 @@ export function useKhata(useCases: KhataUseCases, enabled = true) {
               (d) => d.type === payment.type && d.partyName.trim().toLowerCase() === needle
             )?.amount ?? 0;
           const phone =
+            payment.phone ||
             next.contacts.find(
               (c) => c.type === payment.type && c.name.trim().toLowerCase() === needle
-            )?.phone ??
+            )?.phone ||
             next.dues.find(
               (d) => d.type === payment.type && d.partyName.trim().toLowerCase() === needle
-            )?.phone ??
+            )?.phone ||
             '';
           setLastDuePayment({ payment, remainingAfter, phone });
         }),
@@ -293,6 +294,7 @@ export function useKhata(useCases: KhataUseCases, enabled = true) {
   return {
     snapshot,
     todaySummary,
+    dayKey,
     busy,
     error,
     notice,

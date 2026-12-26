@@ -1012,6 +1012,21 @@ export function buildDayEndTallyText(
       .filter((dp) => dp.type === 'customer' && inPeriod(dp.createdAt, 'today', now))
       .reduce((sum, dp) => sum + dp.amount, 0)
   );
+  const supplierPaid = roundMoney(
+    snapshot.duePayments
+      .filter((dp) => dp.type === 'supplier' && inPeriod(dp.createdAt, 'today', now))
+      .reduce((sum, dp) => sum + dp.amount, 0)
+  );
+  let emiCollected = 0;
+  for (const plan of snapshot.emiPlans) {
+    if (plan.downPayment > 0 && inPeriod(plan.startDate, 'today', now)) {
+      emiCollected += plan.downPayment;
+    }
+    for (const p of plan.payments) {
+      if (inPeriod(p.paidAt, 'today', now)) emiCollected += p.amount;
+    }
+  }
+  emiCollected = roundMoney(emiCollected);
   const dateLabel = toLocalDateKey(now);
 
   if (lang === 'bn') {
@@ -1022,6 +1037,8 @@ export function buildDayEndTallyText(
       s.totalReturns > 0 ? `রিটার্ন: -${formatTaka(s.totalReturns)}` : '',
       `ক্যাশ: ${formatTaka(byMethod.cash)} | bKash: ${formatTaka(byMethod.bkash)} | Nagad: ${formatTaka(byMethod.nagad)} | কার্ড: ${formatTaka(byMethod.card)}`,
       dueCollected > 0 ? `বাকি আদায়: ${formatTaka(dueCollected)}` : '',
+      emiCollected > 0 ? `কিস্তি আদায়: ${formatTaka(emiCollected)}` : '',
+      supplierPaid > 0 ? `সাপ্লায়ার পরিশোধ: ${formatTaka(supplierPaid)}` : '',
       `মোট খরচ: ${formatTaka(s.totalExpenses)}`,
       s.stockLoss > 0 ? `স্টক ক্ষতি: -${formatTaka(s.stockLoss)}` : '',
       `নিট লাভ: ${formatTaka(s.netProfit)}`,
@@ -1041,6 +1058,8 @@ export function buildDayEndTallyText(
     s.totalReturns > 0 ? `Returns: -${formatTaka(s.totalReturns)}` : '',
     `Cash: ${formatTaka(byMethod.cash)} | bKash: ${formatTaka(byMethod.bkash)} | Nagad: ${formatTaka(byMethod.nagad)} | Card: ${formatTaka(byMethod.card)}`,
     dueCollected > 0 ? `Due Collected: ${formatTaka(dueCollected)}` : '',
+    emiCollected > 0 ? `EMI Collected: ${formatTaka(emiCollected)}` : '',
+    supplierPaid > 0 ? `Supplier Paid: ${formatTaka(supplierPaid)}` : '',
     `Today's Expenses: ${formatTaka(s.totalExpenses)}`,
     s.stockLoss > 0 ? `Stock Loss: -${formatTaka(s.stockLoss)}` : '',
     `Net Profit: ${formatTaka(s.netProfit)}`,
@@ -1453,4 +1472,25 @@ export function getFastMovingProducts(
       return sb.revenue - sa.revenue;
     })
     .slice(0, limit);
+}
+
+export function computeDueEmis(
+  snapshot: KhataSnapshot,
+  now: Date = new Date()
+): { count: number; totalDueAmount: number; planIds: string[] } {
+  const todayKey = toLocalDateKey(now);
+  let count = 0;
+  let totalDueAmount = 0;
+  const planIds: string[] = [];
+  for (const plan of snapshot.emiPlans) {
+    const remaining = getEmiRemaining(plan);
+    if (remaining <= 0) continue;
+    const nextDue = getNextEmiDueDate(plan);
+    if (nextDue && nextDue <= todayKey) {
+      count += 1;
+      totalDueAmount += Math.min(plan.installmentAmount, remaining);
+      planIds.push(plan.id);
+    }
+  }
+  return { count, totalDueAmount: roundMoney(totalDueAmount), planIds };
 }

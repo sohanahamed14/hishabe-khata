@@ -24,6 +24,7 @@ import {
   computeDailyTrend,
   computeDashboardSummary,
   computeDeadStock,
+  computeDueEmis,
   computeExpenseBreakdown,
   computeGrowthComparison,
   computeOverdueDuesSummary,
@@ -1928,4 +1929,213 @@ test('v2.1 parseLocalizedNumber, buildDuePaymentReceiptText, buildPriceListText 
   assert.equal(fast.length, 2);
   assert.equal(fast[0]!.id, idFast);
   assert.equal(fast[1]!.id, idSlow);
+});
+
+test('v2.2 voidSale reopens converted quotation', async () => {
+  const repo = new InMemoryKhataRepository(createEmptySnapshot('qvoid@test.com'));
+  const useCases = createKhataUseCases(repo);
+  const withProd = await useCases.addProduct({
+    name: 'Flour Bag',
+    category: 'Grocery',
+    costPrice: 100,
+    sellPrice: 150,
+    stock: 10,
+  });
+  const pid = withProd.products[0]!.id;
+  const quoted = await useCases.createQuotation({
+    customerName: 'Hasan',
+    discount: 0,
+    items: [{ productId: pid, quantity: 3 }],
+  });
+  const qid = quoted.quotations![0]!.id;
+
+  const converted = await useCases.convertQuotationToSale({
+    quotationId: qid,
+    paidAmount: 450,
+    paymentMethod: 'cash',
+  });
+  const saleId = converted.quotations![0]!.convertedSaleId!;
+  assert.equal(converted.quotations![0]!.status, 'converted');
+
+  const voided = await useCases.voidSale(saleId);
+  const reopened = voided.quotations!.find((q) => q.id === qid)!;
+  assert.equal(reopened.status, 'open');
+  assert.equal(reopened.convertedSaleId, undefined);
+  assert.equal(voided.products[0]!.stock, 10);
+
+  // Can be converted again cleanly
+  const reconverted = await useCases.convertQuotationToSale({
+    quotationId: qid,
+    paidAmount: 450,
+    paymentMethod: 'bkash',
+  });
+  assert.equal(reconverted.quotations!.find((q) => q.id === qid)!.status, 'converted');
+  assert.equal(reconverted.products[0]!.stock, 7);
+});
+
+test('v2.2 purchase, bulk purchase & voidPurchase write stockLogs audit entries', async () => {
+  const repo = new InMemoryKhataRepository(createEmptySnapshot('plog@test.com'));
+  const useCases = createKhataUseCases(repo);
+  const s1 = await useCases.addProduct({
+    name: 'Soap',
+    category: 'Personal',
+    costPrice: 40,
+    sellPrice: 60,
+    stock: 5,
+  });
+  const s2 = await useCases.addProduct({
+    name: 'Brush',
+    category: 'Personal',
+    costPrice: 20,
+    sellPrice: 35,
+    stock: 2,
+  });
+  const p1 = s1.products.find((p) => p.name === 'Soap')!.id;
+  const p2 = s2.products.find((p) => p.name === 'Brush')!.id;
+
+  const afterSingle = await useCases.recordPurchase({
+    productId: p1,
+    supplierName: 'ABC Wholesale',
+    quantity: 10,
+    unitCost: 42,
+    paidAmount: 420,
+  });
+  assert.equal(afterSingle.stockLogs!.length, 1);
+  assert.equal(afterSingle.stockLogs![0]!.delta, 10);
+  assert.equal(afterSingle.stockLogs![0]!.reason, 'restock');
+  assert.match(afterSingle.stockLogs![0]!.note ?? '', /ABC Wholesale/);
+
+  const afterBulk = await useCases.recordBulkPurchase({
+    supplierName: 'XYZ Dist',
+    items: [
+      { productId: p1, quantity: 4, unitCost: 41 },
+      { productId: p2, quantity: 8, unitCost: 22 },
+    ],
+    paidAmount: 200,
+  });
+  assert.equal(afterBulk.stockLogs!.length, 3);
+  assert.equal(afterBulk.stockLogs!.filter((l) => l.note === 'Purchase: XYZ Dist').length, 2);
+
+  const purId = afterSingle.purchases[0]!.id;
+  const afterVoid = await useCases.voidPurchase(purId);
+  assert.equal(afterVoid.stockLogs!.length, 4);
+  assert.equal(afterVoid.stockLogs![0]!.delta, -10);
+  assert.equal(afterVoid.stockLogs![0]!.reason, 'recount');
+  assert.match(afterVoid.stockLogs![0]!.note ?? '', /Undo purchase: ABC Wholesale/);
+});
+
+test('v2.2 collectDue persists phone on DuePayment after full walk-in settlement', async () => {
+  const repo = new InMemoryKhataRepository(createEmptySnapshot('walkin@test.com'));
+  const useCases = createKhataUseCases(repo);
+  const withDue = await useCases.addManualDue({
+    partyName: 'Walk-in Karim',
+    phone: '01799000111',
+    type: 'customer',
+    amount: 500,
+  });
+  const dueId = withDue.dues[0]!.id;
+
+  const settled = await useCases.collectDue({
+    dueId,
+    amount: 500,
+    paymentMethod: 'nagad',
+  });
+  assert.equal(settled.dues.length, 0);
+  assert.equal(settled.duePayments[0]!.phone, '01799000111');
+});
+
+test('v2.2 computeDueEmis detects overdue/due-today plans and excludes future/settled plans', () => {
+  const now = new Date('2026-06-15T10:00:00.000Z');
+  const snapshot = createEmptySnapshot('emi@test.com');
+  snapshot.emiPlans = [
+    {
+      id: 'emi_overdue',
+      customerName: 'A',
+      phone: '01711111111',
+      itemName: 'Fan',
+      totalAmount: 3000,
+      downPayment: 0,
+      installmentCount: 3,
+      paidCount: 0,
+      installmentAmount: 1000,
+      startDate: '2026-05-01T00:00:00.000Z', // nextDue: 2026-06-01 (overdue)
+      payments: [],
+    },
+    {
+      id: 'emi_today',
+      customerName: 'B',
+      phone: '01722222222',
+      itemName: 'Iron',
+      totalAmount: 1200,
+      downPayment: 400,
+      installmentCount: 2,
+      paidCount: 0,
+      installmentAmount: 400,
+      startDate: '2026-05-15T00:00:00.000Z', // nextDue: 2026-06-15 (today)
+      payments: [],
+    },
+    {
+      id: 'emi_future',
+      customerName: 'C',
+      phone: '01733333333',
+      itemName: 'TV',
+      totalAmount: 10000,
+      downPayment: 2000,
+      installmentCount: 4,
+      paidCount: 0,
+      installmentAmount: 2000,
+      startDate: '2026-06-10T00:00:00.000Z', // nextDue: 2026-07-10 (future)
+      payments: [],
+    },
+    {
+      id: 'emi_settled',
+      customerName: 'D',
+      phone: '01744444444',
+      itemName: 'Lamp',
+      totalAmount: 500,
+      downPayment: 500,
+      installmentCount: 1,
+      paidCount: 1,
+      installmentAmount: 0,
+      startDate: '2026-05-01T00:00:00.000Z',
+      payments: [],
+    },
+  ];
+  const res = computeDueEmis(snapshot, now);
+  assert.equal(res.count, 2);
+  assert.equal(res.totalDueAmount, 1400);
+  assert.deepEqual(res.planIds, ['emi_overdue', 'emi_today']);
+});
+
+test('v2.2 buildDayEndTallyText includes EMI collected & supplier paid in EN and BN', async () => {
+  const repo = new InMemoryKhataRepository(createEmptySnapshot('tally@test.com'));
+  const useCases = createKhataUseCases(repo);
+  await useCases.addManualDue({
+    partyName: 'Supplier One',
+    type: 'supplier',
+    amount: 1000,
+  });
+  const snap1 = await useCases.getSnapshot();
+  await useCases.collectDue({
+    dueId: snap1.dues[0]!.id,
+    amount: 300,
+    paymentMethod: 'cash',
+  });
+  const snap2 = await useCases.createEmiPlan({
+    customerName: 'EMI Buyer',
+    phone: '01755000000',
+    itemName: 'Mixer',
+    totalAmount: 2000,
+    downPayment: 500,
+    installmentCount: 3,
+  });
+  const finalSnap = await useCases.payEmiInstallment(snap2.emiPlans[0]!.id, 'bkash');
+
+  const enTally = buildDayEndTallyText(finalSnap, 'en');
+  assert.match(enTally, /EMI Collected: ৳1,000/);
+  assert.match(enTally, /Supplier Paid: ৳300/);
+
+  const bnTally = buildDayEndTallyText(finalSnap, 'bn');
+  assert.match(bnTally, /কিস্তি আদায়: ৳1,000/);
+  assert.match(bnTally, /সাপ্লায়ার পরিশোধ: ৳300/);
 });

@@ -18,7 +18,7 @@ import { StatusBar } from 'expo-status-bar';
 import { createAuthUseCases } from './src/application/authUseCases';
 import { createKhataUseCases } from './src/application/useCases';
 import { getFastMovingProducts } from './src/domain/calculations';
-import type { StaffRole } from './src/domain/types';
+import type { StaffRole, Sale } from './src/domain/types';
 import { AsyncStorageKhataRepository } from './src/infrastructure/asyncStorageRepo';
 import { AsyncPendingEmailStore } from './src/infrastructure/auth/asyncPendingEmailStore';
 import { FirebaseAuthGateway } from './src/infrastructure/auth/firebaseAuthGateway';
@@ -36,9 +36,9 @@ import { ContactScreen } from './src/presentation/screens/ContactScreen';
 import { DueLedgerScreen } from './src/presentation/screens/DueLedgerScreen';
 import { EmiScreen } from './src/presentation/screens/EmiScreen';
 import { ExpenseScreen } from './src/presentation/screens/ExpenseScreen';
-import { HomeScreen, type ScreenKey } from './src/presentation/screens/HomeScreen';
+import { HomeScreen, type NavOptions, type ScreenKey } from './src/presentation/screens/HomeScreen';
 import { NotesScreen } from './src/presentation/screens/NotesScreen';
-import { PosScreen } from './src/presentation/screens/PosScreen';
+import { PosScreen, type PosPrefill } from './src/presentation/screens/PosScreen';
 import { QuotesScreen } from './src/presentation/screens/QuotesScreen';
 import { ReportScreen } from './src/presentation/screens/ReportScreen';
 import { SalesHistoryScreen } from './src/presentation/screens/SalesHistoryScreen';
@@ -232,6 +232,9 @@ function AppContent() {
   const [guestMode, setGuestMode] = useState(false);
   const [activeRole, setActiveRole] = useState<StaffRole>('owner');
   const [searchOpen, setSearchOpen] = useState(false);
+  const [stockInitialFilter, setStockInitialFilter] = useState<NavOptions['stockFilter']>(undefined);
+  const [dueInitialSort, setDueInitialSort] = useState<NavOptions['dueSort']>(undefined);
+  const [posPrefill, setPosPrefill] = useState<PosPrefill | null>(null);
   const t = copy[lang];
 
   const authUseCases = useMemo(() => {
@@ -292,14 +295,37 @@ function AppContent() {
   }, [roleStorageKey, isSignedInOrGuest]);
 
   const navigateTo = useCallback(
-    (next: ScreenKey) => {
+    (next: ScreenKey, opts?: NavOptions) => {
       if (isSalesOnly && OWNER_ONLY_SCREENS.has(next)) return;
+      if (next === 'stock') setStockInitialFilter(opts?.stockFilter);
+      if (next === 'due') setDueInitialSort(opts?.dueSort);
       khata.clearError();
       khata.clearNotice();
       setScreen(next);
     },
     [isSalesOnly, khata.clearError, khata.clearNotice]
   );
+
+  const handleRepeatSale = useCallback(
+    (sale: Sale) => {
+      setPosPrefill({
+        id: `${sale.id}_${Date.now()}`,
+        items: sale.items
+          .filter((it) => it.productId !== 'quick_tally')
+          .map((it) => ({
+            productId: it.productId,
+            quantity: it.quantity,
+            unitPrice: it.unitPrice,
+          })),
+        customerName: sale.customerName,
+        customerPhone: sale.customerPhone,
+      });
+      navigateTo('sell');
+    },
+    [navigateTo]
+  );
+
+  const consumePosPrefill = useCallback(() => setPosPrefill(null), []);
 
   const handleToggleLang = useCallback(() => {
     setLang((prev) => {
@@ -501,6 +527,7 @@ function AppContent() {
               lang={lang}
               activeRole={activeRole}
               snapshot={snapshot}
+              dayKey={khata.dayKey}
               dailySalesTarget={snapshot.shop.dailySalesTarget ?? 0}
               summary={todaySummary}
               sales={snapshot.sales}
@@ -520,6 +547,7 @@ function AppContent() {
               activeRole={activeRole}
               lastSale={khata.lastSale}
               lastQuotation={khata.lastQuotation}
+              prefill={posPrefill}
               busy={khata.busy}
               onRecordSale={khata.recordSale}
               onRecordQuickSale={khata.recordQuickSale}
@@ -528,6 +556,7 @@ function AppContent() {
               onDeleteHeldCart={khata.deleteHeldCart}
               onDismissReceipt={khata.dismissReceipt}
               onDismissQuotation={khata.dismissQuotation}
+              onConsumePrefill={consumePosPrefill}
               onError={khata.showError}
             />
           )}
@@ -567,6 +596,7 @@ function AppContent() {
               dues={snapshot.dues}
               contacts={snapshot.contacts}
               shopName={snapshot.shop.shopName}
+              initialSort={dueInitialSort}
               lastDuePayment={khata.lastDuePayment}
               busy={khata.busy}
               onCollectDue={khata.collectDue}
@@ -585,6 +615,7 @@ function AppContent() {
               stockValue={todaySummary.stockValue}
               stockLoss={todaySummary.stockLoss}
               activeRole={activeRole}
+              initialStatusFilter={stockInitialFilter}
               busy={khata.busy}
               onRestock={khata.restockProduct}
               onAdjustStock={khata.adjustStock}
@@ -684,11 +715,12 @@ function AppContent() {
               busy={khata.busy}
               onVoid={khata.voidSale}
               onReturnSale={khata.returnSale}
+              onRepeatSale={handleRepeatSale}
               onError={khata.showError}
             />
           )}
           {snapshot && screen === 'report' && !isSalesOnly && (
-            <ReportScreen lang={lang} snapshot={snapshot} onError={khata.showError} />
+            <ReportScreen lang={lang} snapshot={snapshot} dayKey={khata.dayKey} onError={khata.showError} />
           )}
           {screen === 'calculator' && <CalculatorScreen lang={lang} />}
           {snapshot && screen === 'trash' && !isSalesOnly && (

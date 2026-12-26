@@ -40,6 +40,7 @@ const CASH_PAGE_SIZE = 20;
 interface Props {
   lang: Lang;
   snapshot: KhataSnapshot;
+  dayKey?: string;
   onError: (msg: string) => void;
 }
 
@@ -161,7 +162,7 @@ function StatLine({ label, value, bold }: { label: string; value: string; bold?:
   );
 }
 
-export function ReportScreen({ lang, snapshot, onError }: Props) {
+export function ReportScreen({ lang, snapshot, dayKey, onError }: Props) {
   const t = copy[lang];
   const { colors: c } = useTheme();
   const styles = useThemedStyles(createStyles);
@@ -190,7 +191,7 @@ export function ReportScreen({ lang, snapshot, onError }: Props) {
         trend: computeDailyTrend(snapshot, 7),
         deadStock: computeDeadStock(snapshot, 30),
       }),
-      [snapshot, period]
+      [snapshot, period, dayKey]
     );
 
   const shownCashBook = cashBook.slice(0, cashLimit);

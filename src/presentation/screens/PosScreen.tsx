@@ -13,6 +13,7 @@ import {
   formatTaka,
   roundMoney,
   roundQty,
+  toLocalDateKey,
 } from '../../domain/calculations';
 import type {
   Contact,
@@ -43,6 +44,13 @@ import { openWhatsApp, parseNumberInput, shareText } from '../contactActions';
 import { copy, type Lang } from '../i18n';
 import { radius, shadows, tabularNums, useThemedStyles, type Palette } from '../theme';
 
+export interface PosPrefill {
+  id: string;
+  items: { productId: string; quantity: number; unitPrice?: number }[];
+  customerName?: string;
+  customerPhone?: string;
+}
+
 interface Props {
   lang: Lang;
   shop: ShopProfile;
@@ -54,6 +62,7 @@ interface Props {
   activeRole?: StaffRole;
   lastSale: Sale | null;
   lastQuotation: Quotation | null;
+  prefill?: PosPrefill | null;
   busy?: boolean;
   onRecordSale: (input: RecordSaleInput) => Promise<boolean>;
   onRecordQuickSale: (input: QuickSaleInput) => Promise<boolean>;
@@ -62,6 +71,7 @@ interface Props {
   onDeleteHeldCart: (cartId: string) => Promise<boolean>;
   onDismissReceipt: () => void;
   onDismissQuotation: () => void;
+  onConsumePrefill?: () => void;
   onError: (msg: string) => void;
 }
 
@@ -302,6 +312,7 @@ export function PosScreen({
   activeRole = 'owner',
   lastSale,
   lastQuotation,
+  prefill,
   busy = false,
   onRecordSale,
   onRecordQuickSale,
@@ -310,6 +321,7 @@ export function PosScreen({
   onDeleteHeldCart,
   onDismissReceipt,
   onDismissQuotation,
+  onConsumePrefill,
   onError,
 }: Props) {
   const t = copy[lang];
@@ -364,6 +376,37 @@ export function PosScreen({
   }, [products]);
 
   const activeCategory = categories.includes(categoryFilter) ? categoryFilter : 'All';
+
+  useEffect(() => {
+    if (!prefill) return;
+    const restored: CartLine[] = [];
+    for (const item of prefill.items) {
+      const prod = productById.get(item.productId);
+      if (!prod || prod.stock <= 0) continue;
+      restored.push({
+        productId: prod.id,
+        qty: roundQty(Math.min(prod.stock, item.quantity)),
+        customPrice:
+          item.unitPrice !== undefined && item.unitPrice !== prod.sellPrice
+            ? item.unitPrice
+            : undefined,
+      });
+    }
+    setPosMode('catalog');
+    if (restored.length === 0) {
+      onError('None of those items are currently in stock.');
+    } else {
+      setCart(restored);
+      setDiscount('');
+      setTaxRate('');
+      setPaid('');
+      setSplitEnabled(false);
+      setSecondAmount('');
+      setCustomerName(prefill.customerName ?? '');
+      setCustomerPhone(prefill.customerPhone ?? '');
+    }
+    onConsumePrefill?.();
+  }, [prefill, productById, onConsumePrefill, onError]);
 
   useEffect(() => {
     setCart((prev) => {
@@ -483,6 +526,21 @@ export function PosScreen({
     Number.isFinite(rawQPaid) && rawQPaid > qTotal ? roundMoney(rawQPaid - qTotal) : 0;
   const qDue = roundMoney(qTotal - qPaidVal);
   const quickModeTenders = useMemo(() => buildQuickTenders(qTotal), [qTotal]);
+
+  const qCreditAlert = useMemo(() => {
+    const cname = quickCustomer.trim().toLowerCase();
+    if (!cname || qDue <= 0) return null;
+    const ct = contacts.find(
+      (x) => x.type === 'customer' && x.name.trim().toLowerCase() === cname
+    );
+    if (!ct?.creditLimit || ct.creditLimit <= 0) return null;
+    const existingDue =
+      dues.find((d) => d.type === 'customer' && d.partyName.trim().toLowerCase() === cname)
+        ?.amount ?? 0;
+    const projected = roundMoney(existingDue + qDue);
+    if (projected <= ct.creditLimit) return null;
+    return { limit: ct.creditLimit, projected };
+  }, [quickCustomer, qDue, contacts, dues]);
 
   const addToCart = useCallback((product: Product) => {
     if (product.stock <= 0) return;
@@ -631,6 +689,18 @@ export function PosScreen({
 
   const handleSaveQuote = async () => {
     if (cart.length === 0) return;
+    if (discount.trim() !== '' && (!Number.isFinite(rawDiscount) || rawDiscount < 0)) {
+      onError('Enter a valid non-negative discount.');
+      return;
+    }
+    if (rawDiscount > subtotal) {
+      onError('Discount cannot exceed the subtotal.');
+      return;
+    }
+    if (taxRate.trim() !== '' && (!Number.isFinite(rawTax) || rawTax < 0 || rawTax > 100)) {
+      onError('VAT/Tax % must be between 0 and 100.');
+      return;
+    }
     const ok = await onCreateQuotation({
       items: cart.map((l) => ({
         productId: l.productId,
@@ -815,6 +885,12 @@ export function PosScreen({
           )}
           {qDue > 0 && (
             <Badge label={`${formatTaka(qDue)} will be added to Due Book`} tone="danger" />
+          )}
+          {qCreditAlert && (
+            <Badge
+              label={`${t.overLimit}: ${formatTaka(qCreditAlert.projected)} / ${formatTaka(qCreditAlert.limit)}`}
+              tone="danger"
+            />
           )}
 
           <ContactPicker
@@ -1261,6 +1337,19 @@ export function PosScreen({
           value={quoteValidUntil}
           onChangeText={setQuoteValidUntil}
         />
+        <View style={styles.tenderRow}>
+          {[3, 7, 15, 30].map((days) => (
+            <Pressable
+              key={days}
+              style={styles.tenderChip}
+              onPress={() =>
+                setQuoteValidUntil(toLocalDateKey(new Date(Date.now() + days * 86_400_000)))
+              }
+            >
+              <Text style={styles.tenderText}>+{days}d</Text>
+            </Pressable>
+          ))}
+        </View>
         <Input
           placeholder="Note (optional, e.g. Delivery included)"
           value={quoteNote}

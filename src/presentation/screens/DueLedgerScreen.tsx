@@ -1,4 +1,4 @@
-import React, { memo, useCallback, useMemo, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import type { AddManualDueInput, CollectDueInput } from '../../application/useCases';
 import {
@@ -42,6 +42,7 @@ interface Props {
   dues: Due[];
   contacts: Contact[];
   shopName: string;
+  initialSort?: DueSort;
   lastDuePayment: DuePaymentReceiptState | null;
   busy?: boolean;
   onCollectDue: (input: CollectDueInput) => Promise<boolean>;
@@ -214,6 +215,7 @@ export function DueLedgerScreen({
   dues,
   contacts,
   shopName,
+  initialSort,
   lastDuePayment,
   busy = false,
   onCollectDue,
@@ -224,8 +226,15 @@ export function DueLedgerScreen({
   const t = copy[lang];
   const styles = useThemedStyles(createStyles);
   const [filter, setFilter] = useState<ContactType>('customer');
-  const [sortBy, setSortBy] = useState<DueSort>('highest');
+  const [sortBy, setSortBy] = useState<DueSort>(initialSort ?? 'highest');
   const [query, setQuery] = useState('');
+
+  useEffect(() => {
+    if (initialSort) {
+      setSortBy(initialSort);
+      if (initialSort === 'oldest') setFilter('customer');
+    }
+  }, [initialSort]);
   const [amounts, setAmounts] = useState<Record<string, string>>({});
   const [settleMethod, setSettleMethod] = useState<PaymentMethod>('cash');
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
