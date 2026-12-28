@@ -720,7 +720,13 @@ function AppContent() {
             />
           )}
           {snapshot && screen === 'report' && !isSalesOnly && (
-            <ReportScreen lang={lang} snapshot={snapshot} dayKey={khata.dayKey} onError={khata.showError} />
+            <ReportScreen
+              lang={lang}
+              snapshot={snapshot}
+              dayKey={khata.dayKey}
+              onNavigate={navigateTo}
+              onError={khata.showError}
+            />
           )}
           {screen === 'calculator' && <CalculatorScreen lang={lang} />}
           {snapshot && screen === 'trash' && !isSalesOnly && (

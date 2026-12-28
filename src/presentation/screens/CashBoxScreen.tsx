@@ -309,6 +309,16 @@ export function CashBoxScreen({
                 onChangeText={setTransferNote}
               />
             </View>
+            {(() => {
+              const tv = parseNumberInput(transferAmt);
+              if (!Number.isFinite(tv) || tv <= 0 || tv <= w[fromMethod]) return null;
+              return (
+                <Badge
+                  label={`${t.insufficientWalletWarn} (${formatTaka(w[fromMethod])})`}
+                  tone="warning"
+                />
+              );
+            })()}
             <Button
               label={
                 busy

@@ -1,7 +1,7 @@
 // LAYER 4: PRESENTATION — Hishabe Khata 2.0 Fintech Design System (Light + Dark Mode).
 
 import React, { createContext, useContext, useMemo } from 'react';
-import { Platform, StyleSheet } from 'react-native';
+import { Platform, StyleSheet, type ImageStyle, type TextStyle, type ViewStyle } from 'react-native';
 
 export type ThemeScheme = 'light' | 'dark';
 
@@ -246,7 +246,9 @@ export function useTheme(): ThemeContextValue {
   return useContext(ThemeContext);
 }
 
-export function useThemedStyles<T extends Record<string, any>>(
+type NamedStyleMap = Record<string, ViewStyle | TextStyle | ImageStyle>;
+
+export function useThemedStyles<T extends NamedStyleMap>(
   factory: (c: Palette, isDark: boolean) => T
 ): T {
   const { colors: palette, isDark } = useTheme();

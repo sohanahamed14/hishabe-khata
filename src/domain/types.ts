@@ -9,6 +9,26 @@ export type StaffRole = 'owner' | 'manager' | 'sales';
 export type WalletBalances = Record<PaymentMethod, number>;
 export type StockAdjustReason = 'damage' | 'expired' | 'lost' | 'recount' | 'found' | 'restock' | 'return';
 export type QuotationStatus = 'open' | 'converted' | 'cancelled';
+export type HealthGrade = 'excellent' | 'good' | 'attention' | 'critical';
+
+export interface HealthTip {
+  id: string;
+  text: string;
+  tone: 'danger' | 'warning' | 'info' | 'success';
+  targetScreen: 'due' | 'stock' | 'emi' | 'expense' | 'report';
+}
+
+export interface BusinessHealth {
+  score: number;
+  grade: HealthGrade;
+  pillars: {
+    profitability: number;
+    creditControl: number;
+    stockHygiene: number;
+    cashCushion: number;
+  };
+  tips: HealthTip[];
+}
 
 export interface PaymentSplit {
   method: PaymentMethod;

@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import {
   buildDayEndTallyText,
+  computeBusinessHealth,
   computeDueEmis,
   computeGrowthComparison,
   computeOverdueDuesSummary,
@@ -107,6 +108,21 @@ const createStyles = (c: Palette, isDark: boolean) => ({
     borderRadius: radius.pill,
   },
   growthText: { fontSize: 10, fontWeight: '900' as const },
+  healthPill: {
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    gap: 5,
+    backgroundColor: c.heroSurface,
+    borderWidth: 1,
+    borderColor: c.heroBorder,
+    borderRadius: radius.pill,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    alignSelf: 'flex-start' as const,
+    marginTop: 4,
+  },
+  healthDot: { width: 7, height: 7, borderRadius: 4 },
+  healthPillText: { fontSize: 10, fontWeight: '800' as const, color: c.heroText, ...tabularNums },
   kpiHeroVal: { color: c.heroGold, fontSize: 31, fontWeight: '900' as const, marginTop: 2, ...tabularNums },
   kpiHeroSub: { color: c.heroSub, fontSize: 11, fontWeight: '600' as const },
   walletPill: {
@@ -268,6 +284,13 @@ export function HomeScreen({
   const overdue = useMemo(() => computeOverdueDuesSummary(snapshot, 7), [snapshot, dayKey]);
   const dueEmis = useMemo(() => computeDueEmis(snapshot), [snapshot, dayKey]);
   const growth = useMemo(() => computeGrowthComparison(snapshot), [snapshot, dayKey]);
+  const health = useMemo(() => computeBusinessHealth(snapshot, lang), [snapshot, lang, dayKey]);
+  const healthDotColor =
+    health.grade === 'excellent' || health.grade === 'good'
+      ? '#34D399'
+      : health.grade === 'attention'
+        ? '#FBBF24'
+        : '#F87171';
   const openQuotesCount = useMemo(
     () => (snapshot.quotations ?? []).filter((q) => q.status === 'open').length,
     [snapshot.quotations]
@@ -346,6 +369,14 @@ export function HomeScreen({
               <Text style={styles.kpiHeroSub}>
                 {summary.salesCount} {lang === 'en' ? 'sale(s) today' : 'টি বিক্রি আজ'}
               </Text>
+              {!isSalesOnly && (
+                <Pressable style={styles.healthPill} onPress={() => onNavigate('report')}>
+                  <View style={[styles.healthDot, { backgroundColor: healthDotColor }]} />
+                  <Text style={styles.healthPillText}>
+                    {t.shopHealth} {health.score}/100
+                  </Text>
+                </Pressable>
+              )}
             </View>
             <Pressable
               style={styles.walletPill}

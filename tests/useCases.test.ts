@@ -12,6 +12,7 @@ import {
   buildDuesCsv,
   buildEmiReminderText,
   buildExpensesCsv,
+  buildOverdueSummaryText,
   buildPartyLedger,
   buildPartyStatementText,
   buildPriceListText,
@@ -21,6 +22,7 @@ import {
   buildReportText,
   buildSalesCsv,
   buildStockCsv,
+  computeBusinessHealth,
   computeDailyTrend,
   computeDashboardSummary,
   computeDeadStock,
@@ -2138,4 +2140,175 @@ test('v2.2 buildDayEndTallyText includes EMI collected & supplier paid in EN and
   const bnTally = buildDayEndTallyText(finalSnap, 'bn');
   assert.match(bnTally, /কিস্তি আদায়: ৳1,000/);
   assert.match(bnTally, /সাপ্লায়ার পরিশোধ: ৳300/);
+});
+
+test('v2.3 duplicate barcode prevention & Trash restore conflict stripping', async () => {
+  const repo = new InMemoryKhataRepository(createEmptySnapshot('bc@test.com'));
+  const useCases = createKhataUseCases(repo);
+  const s1 = await useCases.addProduct({
+    name: 'Item A',
+    category: 'General',
+    costPrice: 10,
+    sellPrice: 20,
+    stock: 5,
+    barcode: '8901234',
+  });
+  const idA = s1.products[0]!.id;
+
+  // Case-insensitive duplicate rejected on add
+  await assert.rejects(
+    () =>
+      useCases.addProduct({
+        name: 'Item B',
+        category: 'General',
+        costPrice: 10,
+        sellPrice: 25,
+        stock: 5,
+        barcode: '8901234',
+      }),
+    /already assigned/i
+  );
+
+  // Add Item B without barcode, then try updating its barcode to match Item A
+  const s2 = await useCases.addProduct({
+    name: 'Item B',
+    category: 'General',
+    costPrice: 10,
+    sellPrice: 25,
+    stock: 5,
+  });
+  const idB = s2.products.find((p) => p.name === 'Item B')!.id;
+  await assert.rejects(
+    () =>
+      useCases.updateProduct({
+        id: idB,
+        name: 'Item B',
+        costPrice: 10,
+        sellPrice: 25,
+        lowStockThreshold: 5,
+        barcode: '8901234',
+      }),
+    /already assigned/i
+  );
+
+  // Trash Item A, assign its barcode to Item B, then restore Item A -> barcode stripped cleanly
+  const trashed = await useCases.deleteProduct(idA);
+  const trashId = trashed.trash[0]!.id;
+  await useCases.updateProduct({
+    id: idB,
+    name: 'Item B',
+    costPrice: 10,
+    sellPrice: 25,
+    lowStockThreshold: 5,
+    barcode: '8901234',
+  });
+  const restored = await useCases.restoreTrashItem(trashId);
+  assert.equal(restored.products.find((p) => p.id === idA)!.barcode, undefined);
+  assert.equal(restored.products.find((p) => p.id === idB)!.barcode, '8901234');
+});
+
+test('v2.3 updateStaff syncs Salary expense title when renamed', async () => {
+  const repo = new InMemoryKhataRepository(createEmptySnapshot('stf@test.com'));
+  const useCases = createKhataUseCases(repo);
+  const s1 = await useCases.addStaff({
+    name: 'Rafi',
+    phone: '01711000222',
+    role: 'sales',
+    monthlySalary: 12000,
+  });
+  const staffId = s1.staff[0]!.id;
+  await useCases.payStaffSalary(staffId, 'cash');
+  const renamed = await useCases.updateStaff({
+    id: staffId,
+    name: 'Rafi Ahmed',
+    phone: '01711000222',
+    role: 'manager',
+    monthlySalary: 15000,
+  });
+  assert.equal(renamed.expenses[0]!.title, 'Salary: Rafi Ahmed');
+});
+
+test('v2.3 computeBusinessHealth scores healthy vs stressed shops with EN & BN tips', async () => {
+  const repo = new InMemoryKhataRepository(createEmptySnapshot('hlth@test.com'));
+  const useCases = createKhataUseCases(repo);
+  const s1 = await useCases.addProduct({
+    name: 'Good Tea',
+    category: 'Beverage',
+    costPrice: 50,
+    sellPrice: 100,
+    stock: 20,
+    lowStockThreshold: 5,
+  });
+  const pid = s1.products[0]!.id;
+  const healthySnap = await useCases.recordSale({
+    items: [{ productId: pid, quantity: 5 }],
+    discount: 0,
+    paidAmount: 500,
+    paymentMethod: 'cash',
+  });
+  const goodHealth = computeBusinessHealth(healthySnap, 'en');
+  assert.ok(goodHealth.score >= 85);
+  assert.equal(goodHealth.grade, 'excellent');
+  assert.equal(goodHealth.tips[0]!.tone, 'success');
+
+  // Stressed shop: expired stock + overdue due + big expense
+  const s2 = await useCases.addProduct({
+    name: 'Old Milk',
+    category: 'Dairy',
+    costPrice: 50,
+    sellPrice: 80,
+    stock: 3,
+    lowStockThreshold: 5,
+    expiryDate: '2020-01-01',
+  });
+  await useCases.addExpense({ title: 'Rent', category: 'rent', amount: 5000, paymentMethod: 'cash' });
+  const stressedSnap = await useCases.getSnapshot();
+  stressedSnap.dues.push({
+    id: 'due_old',
+    partyName: 'Late Buyer',
+    phone: '01700000009',
+    type: 'customer',
+    amount: 1200,
+    updatedAt: '2020-01-01T00:00:00.000Z',
+  });
+  const badHealthEn = computeBusinessHealth(stressedSnap, 'en');
+  assert.ok(badHealthEn.score < goodHealth.score);
+  assert.ok(badHealthEn.tips.some((t) => t.id === 'expired'));
+  assert.ok(badHealthEn.tips.some((t) => t.id === 'overdue'));
+  const badHealthBn = computeBusinessHealth(stressedSnap, 'bn');
+  assert.match(badHealthBn.tips[0]!.text, /মেয়াদ/);
+});
+
+test('v2.3 buildOverdueSummaryText, Bangla buildReportText & Bangla buildPartyStatementText', () => {
+  const now = new Date('2026-06-20T10:00:00.000Z');
+  const snap = createEmptySnapshot('bn@test.com');
+  snap.shop.shopName = 'সোহান স্টোর';
+  const emptyEn = buildOverdueSummaryText(snap, 7, 'en', now);
+  assert.match(emptyEn, /No overdue/);
+  const emptyBn = buildOverdueSummaryText(snap, 7, 'bn', now);
+  assert.match(emptyBn, /কোনো বকেয়া বাকি নেই/);
+
+  snap.dues.push({
+    id: 'd1',
+    partyName: 'Rahim',
+    phone: '01711111111',
+    type: 'customer',
+    amount: 950,
+    updatedAt: '2026-06-05T00:00:00.000Z',
+  });
+  const listEn = buildOverdueSummaryText(snap, 7, 'en', now);
+  assert.match(listEn, /Overdue Collection List/);
+  assert.match(listEn, /Rahim/);
+  assert.match(listEn, /15d/);
+  const listBn = buildOverdueSummaryText(snap, 7, 'bn', now);
+  assert.match(listBn, /বকেয়া আদায়ের তালিকা/);
+  assert.match(listBn, /১৫|15 দিন/);
+
+  const repBn = buildReportText(snap, 'month', now, 'bn');
+  assert.match(repBn, /ব্যবসার হিসাব বিবরণী/);
+  assert.match(repBn, /নিট লাভ/);
+
+  const stmtBn = buildPartyStatementText(snap, 'Rahim', 'customer', 'bn');
+  assert.match(stmtBn, /কাস্টমার হিসাব বিবরণী/);
+  assert.match(stmtBn, /বর্তমান বাকি: ৳950/);
 });

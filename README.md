@@ -2,7 +2,11 @@
 
 Offline-first SME shop & ledger mobile app (**Android**, **iOS**, and **Web**) built with **Expo + TypeScript** using a 4-layer **Clean Architecture** (`domain` → `application` → `infrastructure` → `presentation`). Zero paid APIs required.
 
-## Features (v2.2.0)
+## Features (v2.3.0)
+- **Shop Health Pulse (0–100 Score):** Live 4-pillar health score (**Profitability**, **Credit Control**, **Stock Hygiene**, **Cash Cushion**) shown as a pill on Home and full interactive breakdown card on Reports with tappable EN/বাংলা action tips.
+- **POS Percentage Discount & Overdue Collection List:** 1-tap **`৳` / `%`** discount mode toggle in POS cart with quick **`5%` / `10%` / `15%`** chips (validated for both Sales & Quotations); 1-tap **Overdue List** share button in Due Book (`buildOverdueSummaryText`, EN/বাংলা).
+- **Live Margin Preview, Wallet Guard & Full Bangla Statements:** Real-time **Unit Profit & Margin %** badge (with below-cost warning) in Stock Add/Edit forms; live insufficient-balance warning on **Wallet Transfers**; full native **বাংলা** output for Business Statements & Party Statements; strict **TypeScript typing** in `useThemedStyles` (removed `any`).
+- **Data Integrity Fixes:** Duplicate barcode guard on product add/update (case-insensitive) + conflict-safe Trash restore; renaming a staff member automatically syncs existing `Salary:` expense titles so **Paid This Month** stays accurate.
 - **Invoice Details & 1-Tap Repeat Order:** Tap any sale in **Sales History** to inspect full itemized details, split payments, linked returns, WhatsApp receipt share, and **Repeat in POS** (loads items & bargained prices straight into a new cart).
 - **EMI Due Alerts, Filters & Badges:** Home dashboard shows a live **Due / Overdue EMI** alert banner + badge count on the EMI tile; **EMI screen** adds **`All` / `Due Now` / `Settled`** filter tabs and `OVERDUE` / `DUE TODAY` badges.
 - **Deep-Filter Navigation & Midnight Refresh:** Home alerts jump straight into filtered views (**Overdue Dues** sorted oldest-first, **Low Stock**, **Expiring Stock**); Home & Reports refresh cleanly across midnight via `dayKey`.

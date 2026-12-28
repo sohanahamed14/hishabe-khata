@@ -1140,8 +1140,15 @@ export function createKhataUseCases(repo: KhataRepository) {
           throw new Error('Low-stock threshold cannot be negative.');
         }
         const expiryDate = cleanOptionalDate(input.expiryDate, 'Expiry date');
+        const barcode = cleanOptionalText(input.barcode);
 
         const snapshot = await loadSnapshot();
+        if (barcode) {
+          const dup = snapshot.products.find((p) => p.barcode && sameName(p.barcode, barcode));
+          if (dup) {
+            throw new Error(`Barcode "${barcode}" is already assigned to "${dup.name}".`);
+          }
+        }
         const existingSkus = new Set(snapshot.products.map((p) => p.sku));
         let sku = `SKU-${Math.floor(1000 + Math.random() * 9000)}`;
         while (existingSkus.has(sku)) {
@@ -1157,7 +1164,7 @@ export function createKhataUseCases(repo: KhataRepository) {
           sellPrice: roundMoney(input.sellPrice),
           stock: roundQty(input.stock),
           lowStockThreshold: roundQty(lowThreshold),
-          barcode: cleanOptionalText(input.barcode),
+          barcode,
           expiryDate,
           warrantyMonths: cleanOptionalMonths(input.warrantyMonths),
         };
@@ -1181,10 +1188,19 @@ export function createKhataUseCases(repo: KhataRepository) {
           throw new Error('Enter valid prices, stock, and low-stock level.');
         }
         const expiryDate = cleanOptionalDate(input.expiryDate, 'Expiry date');
+        const barcode = cleanOptionalText(input.barcode);
 
         const snapshot = await loadSnapshot();
         const existing = snapshot.products.find((p) => p.id === input.id);
         if (!existing) throw new Error('Product not found.');
+        if (barcode) {
+          const dup = snapshot.products.find(
+            (p) => p.id !== existing.id && p.barcode && sameName(p.barcode, barcode)
+          );
+          if (dup) {
+            throw new Error(`Barcode "${barcode}" is already assigned to "${dup.name}".`);
+          }
+        }
 
         const nextStock = input.stock !== undefined ? roundQty(input.stock) : existing.stock;
         const nextUnit = input.unit !== undefined ? cleanOptionalText(input.unit) ?? 'pcs' : existing.unit;
@@ -1217,7 +1233,7 @@ export function createKhataUseCases(repo: KhataRepository) {
                 sellPrice: roundMoney(input.sellPrice),
                 stock: nextStock,
                 lowStockThreshold: roundQty(input.lowStockThreshold),
-                barcode: cleanOptionalText(input.barcode),
+                barcode,
                 expiryDate,
                 warrantyMonths: cleanOptionalMonths(input.warrantyMonths),
               }
@@ -1481,24 +1497,35 @@ export function createKhataUseCases(repo: KhataRepository) {
         if (!entry) throw new Error('Trash item not found.');
 
         const remainingTrash = snapshot.trash.filter((t) => t.id !== trashId);
-        const next: KhataSnapshot =
-          entry.kind === 'product'
-            ? {
-                ...snapshot,
-                products: [
-                  entry.payload as Product,
-                  ...snapshot.products.filter((p) => p.id !== (entry.payload as Product).id),
-                ],
-                trash: remainingTrash,
-              }
-            : {
-                ...snapshot,
-                expenses: [
-                  entry.payload as Expense,
-                  ...snapshot.expenses.filter((e) => e.id !== (entry.payload as Expense).id),
-                ],
-                trash: remainingTrash,
-              };
+        let next: KhataSnapshot;
+        if (entry.kind === 'product') {
+          const rawProduct = entry.payload as Product;
+          const barcodeConflict =
+            rawProduct.barcode &&
+            snapshot.products.some(
+              (p) => p.id !== rawProduct.id && p.barcode && sameName(p.barcode, rawProduct.barcode!)
+            );
+          const restoredProduct: Product = barcodeConflict
+            ? { ...rawProduct, barcode: undefined }
+            : rawProduct;
+          next = {
+            ...snapshot,
+            products: [
+              restoredProduct,
+              ...snapshot.products.filter((p) => p.id !== restoredProduct.id),
+            ],
+            trash: remainingTrash,
+          };
+        } else {
+          next = {
+            ...snapshot,
+            expenses: [
+              entry.payload as Expense,
+              ...snapshot.expenses.filter((e) => e.id !== (entry.payload as Expense).id),
+            ],
+            trash: remainingTrash,
+          };
+        }
 
         await repo.save(next);
         return next;
@@ -2013,7 +2040,8 @@ export function createKhataUseCases(repo: KhataRepository) {
         if (!isNonNeg(input.monthlySalary)) throw new Error('Salary cannot be negative.');
 
         const snapshot = await loadSnapshot();
-        if (!snapshot.staff.some((m) => m.id === input.id)) {
+        const existing = snapshot.staff.find((m) => m.id === input.id);
+        if (!existing) {
           throw new Error('Staff member not found.');
         }
         const staff = snapshot.staff.map((m) =>
@@ -2027,7 +2055,15 @@ export function createKhataUseCases(repo: KhataRepository) {
               }
             : m
         );
-        const next: KhataSnapshot = { ...snapshot, staff };
+        const oldSalaryTitle = `Salary: ${existing.name}`;
+        const expenses = !sameName(existing.name, name)
+          ? snapshot.expenses.map((e) =>
+              e.category === 'salary' && sameName(e.title, oldSalaryTitle)
+                ? { ...e, title: `Salary: ${name}` }
+                : e
+            )
+          : snapshot.expenses;
+        const next: KhataSnapshot = { ...snapshot, staff, expenses };
         await repo.save(next);
         return next;
       });

@@ -1,6 +1,7 @@
 // LAYER 1: DOMAIN — Pure business calculations (deterministic, side-effect free).
 
 import type {
+  BusinessHealth,
   CashEntry,
   ContactType,
   DailyTrendPoint,
@@ -12,6 +13,8 @@ import type {
   ExpenseCategory,
   GlobalSearchResults,
   GrowthComparison,
+  HealthGrade,
+  HealthTip,
   KhataSnapshot,
   MethodBreakdownItem,
   PartyLedgerEntry,
@@ -1075,10 +1078,51 @@ export function buildDayEndTallyText(
 export function buildReportText(
   snapshot: KhataSnapshot,
   period: Period,
-  now: Date = new Date()
+  now: Date = new Date(),
+  lang: 'en' | 'bn' = 'en'
 ): string {
   const s = computeDashboardSummary(snapshot, period, now);
   const top = topProducts(snapshot, period, 5, now);
+
+  if (lang === 'bn') {
+    const periodLabels: Record<Period, string> = {
+      today: 'আজ',
+      week: 'গত ৭ দিন',
+      month: 'গত ৩০ দিন',
+      all: 'সব সময়',
+    };
+    const lines = [
+      `${snapshot.shop.shopName} — ব্যবসার হিসাব বিবরণী (${periodLabels[period]})`,
+      `তারিখ: ${formatDate(now.toISOString())}`,
+      '==============================',
+      `মোট বিক্রি (${s.salesCount}): ${formatTaka(s.totalSales)}`,
+      s.totalReturns > 0 ? `রিটার্ন: -${formatTaka(s.totalReturns)}` : '',
+      `মোট কেনা: ${formatTaka(s.totalPurchases)}`,
+      `মোট খরচ: ${formatTaka(s.totalExpenses)}`,
+      s.stockLoss > 0 ? `স্টক ক্ষতি: -${formatTaka(s.stockLoss)}` : '',
+      `মোট লাভ (গ্রস): ${formatTaka(s.grossProfit)}`,
+      `নিট লাভ: ${formatTaka(s.netProfit)}`,
+      '------------------------------',
+      `ক্যাশ জমা: ${formatTaka(s.cashIn)}`,
+      `ক্যাশ খরচ: ${formatTaka(s.cashOut)}`,
+      `ক্যাশ ড্রয়ার: ${formatTaka(s.drawerCash)}`,
+      `bKash: ${formatTaka(s.walletBalances.bkash)} | Nagad: ${formatTaka(s.walletBalances.nagad)} | কার্ড: ${formatTaka(s.walletBalances.card)}`,
+      `মোট লিকুইড ব্যালেন্স: ${formatTaka(s.totalLiquidBalance)}`,
+      '------------------------------',
+      `স্টক মূল্য (ক্রয়মূল্যে): ${formatTaka(s.stockValue)}`,
+      `কাস্টমার বাকি (পাওনা): ${formatTaka(s.customerDue)}`,
+      `সাপ্লায়ার বাকি (দেনা): ${formatTaka(s.supplierDue)}`,
+      `চলমান কিস্তি বাকি: ${formatTaka(s.activeEmiRemaining)}`,
+    ];
+    if (top.length > 0) {
+      lines.push('------------------------------', 'শীর্ষ বিক্রিত পণ্য:');
+      top.forEach((p, idx) => {
+        lines.push(`${idx + 1}. ${p.productName} (x${p.quantity}) — ${formatTaka(p.revenue)}`);
+      });
+    }
+    return lines.filter((line) => line !== '').join('\n');
+  }
+
   const periodLabels: Record<Period, string> = {
     today: 'Today',
     week: 'Last 7 Days',
@@ -1197,9 +1241,32 @@ export function buildPartyLedger(
 export function buildPartyStatementText(
   snapshot: KhataSnapshot,
   partyName: string,
-  type: ContactType
+  type: ContactType,
+  lang: 'en' | 'bn' = 'en'
 ): string {
   const { entries, currentDue } = buildPartyLedger(snapshot, partyName, type);
+  if (lang === 'bn') {
+    const lines = [
+      `${snapshot.shop.shopName} — ${type === 'customer' ? 'কাস্টমার' : 'সাপ্লায়ার'} হিসাব বিবরণী`,
+      `নাম: ${partyName}`,
+      `বর্তমান বাকি: ${formatTaka(currentDue)}`,
+      '--------------------------',
+      ...entries.slice(0, 15).map((e) => {
+        const bill = type === 'customer' ? e.debit : e.credit;
+        const paid = type === 'customer' ? e.credit : e.debit;
+        const parts = [
+          `${formatDate(e.date)} • ${e.label}`,
+          bill > 0 ? `বিল: ${formatTaka(bill)}` : '',
+          paid > 0 ? `পরিশোধ: ${formatTaka(paid)}` : '',
+        ].filter(Boolean);
+        return parts.join(' | ');
+      }),
+      '--------------------------',
+      'ধন্যবাদ!',
+    ];
+    return lines.join('\n');
+  }
+
   const lines = [
     `${snapshot.shop.shopName} — ${type === 'customer' ? 'Customer' : 'Supplier'} Statement`,
     `Party: ${partyName}`,
@@ -1493,4 +1560,186 @@ export function computeDueEmis(
     }
   }
   return { count, totalDueAmount: roundMoney(totalDueAmount), planIds };
+}
+
+export function buildOverdueSummaryText(
+  snapshot: KhataSnapshot,
+  minDays = 7,
+  lang: 'en' | 'bn' = 'en',
+  now: Date = new Date()
+): string {
+  const items = snapshot.dues
+    .filter((d) => d.type === 'customer' && getDaysSince(d.updatedAt, now) >= minDays)
+    .sort((a, b) => b.amount - a.amount);
+  const total = roundMoney(items.reduce((sum, d) => sum + d.amount, 0));
+  const dt = toLocalDateKey(now);
+
+  if (lang === 'bn') {
+    if (items.length === 0) {
+      return `${snapshot.shop.shopName} — ${minDays}+ দিনের কোনো বকেয়া বাকি নেই। (${dt})`;
+    }
+    return [
+      `${snapshot.shop.shopName} — বকেয়া আদায়ের তালিকা (${dt})`,
+      `${minDays}+ দিন পুরনো: ${items.length} জন • মোট ${formatTaka(total)}`,
+      '--------------------------',
+      ...items.map(
+        (d, idx) =>
+          `${idx + 1}. ${d.partyName}${d.phone ? ` (${d.phone})` : ''} — ${formatTaka(d.amount)} • ${getDaysSince(d.updatedAt, now)} দিন`
+      ),
+      '--------------------------',
+      'অনুগ্রহ করে সুবিধামতো পরিশোধের জন্য যোগাযোগ করুন।',
+    ].join('\n');
+  }
+
+  if (items.length === 0) {
+    return `${snapshot.shop.shopName} — No overdue customer dues (${minDays}d+). (${dt})`;
+  }
+  return [
+    `${snapshot.shop.shopName} — Overdue Collection List (${dt})`,
+    `Pending ${minDays}d+: ${items.length} account(s) • Total ${formatTaka(total)}`,
+    '--------------------------',
+    ...items.map(
+      (d, idx) =>
+        `${idx + 1}. ${d.partyName}${d.phone ? ` (${d.phone})` : ''} — ${formatTaka(d.amount)} • ${getDaysSince(d.updatedAt, now)}d`
+    ),
+    '--------------------------',
+    'Please follow up to collect pending dues.',
+  ].join('\n');
+}
+
+export function computeBusinessHealth(
+  snapshot: KhataSnapshot,
+  lang: 'en' | 'bn' = 'en',
+  now: Date = new Date()
+): BusinessHealth {
+  const summary = computeDashboardSummary(snapshot, 'month', now);
+  const overdue = computeOverdueDuesSummary(snapshot, 7, now);
+  const dueEmis = computeDueEmis(snapshot, now);
+  const deadStock = computeDeadStock(snapshot, 30, now);
+  const outOfStockCount = snapshot.products.filter((p) => p.stock <= 0).length;
+
+  let profitability = 15;
+  if (summary.totalSales > 0) {
+    const margin = summary.netProfit / summary.totalSales;
+    profitability =
+      margin >= 0.2 ? 25 : margin >= 0.12 ? 21 : margin >= 0.05 ? 16 : margin >= 0 ? 10 : 4;
+  }
+
+  let creditControl = 25;
+  creditControl -= Math.min(15, overdue.count * 4);
+  if (summary.totalSales > 0 && summary.customerDue > summary.totalSales * 0.5) creditControl -= 6;
+  if (dueEmis.count > 0) creditControl -= Math.min(6, dueEmis.count * 3);
+  creditControl = Math.max(0, Math.min(25, creditControl));
+
+  let stockHygiene = 15;
+  if (snapshot.products.length > 0) {
+    stockHygiene = 25;
+    stockHygiene -= Math.min(12, summary.expiredCount * 6);
+    stockHygiene -= Math.min(8, summary.lowStockCount * 2);
+    stockHygiene -= Math.min(5, outOfStockCount * 3);
+    stockHygiene = Math.max(0, Math.min(25, stockHygiene));
+  }
+
+  const obligations = summary.supplierDue + summary.totalExpenses;
+  let cashCushion = summary.totalLiquidBalance >= 0 ? 25 : 10;
+  if (obligations > 0) {
+    const ratio = summary.totalLiquidBalance / obligations;
+    cashCushion =
+      ratio >= 1.5 ? 25 : ratio >= 1.0 ? 20 : ratio >= 0.5 ? 14 : ratio >= 0 ? 8 : 3;
+  }
+
+  const score = Math.max(0, Math.min(100, profitability + creditControl + stockHygiene + cashCushion));
+  const grade: HealthGrade =
+    score >= 85 ? 'excellent' : score >= 65 ? 'good' : score >= 45 ? 'attention' : 'critical';
+
+  const tips: HealthTip[] = [];
+  if (summary.expiredCount > 0) {
+    tips.push({
+      id: 'expired',
+      text:
+        lang === 'bn'
+          ? `${summary.expiredCount} টি পণ্যের মেয়াদ শেষ — স্টক থেকে সরিয়ে নিন।`
+          : `${summary.expiredCount} expired product(s) — review & adjust stock.`,
+      tone: 'danger',
+      targetScreen: 'stock',
+    });
+  }
+  if (overdue.count > 0) {
+    tips.push({
+      id: 'overdue',
+      text:
+        lang === 'bn'
+          ? `${overdue.count} জনের বাকি ৭+ দিনের পুরনো (${formatTaka(overdue.totalAmount)}) — তাগাদা পাঠান।`
+          : `${overdue.count} overdue due(s) (7d+, ${formatTaka(overdue.totalAmount)}) — send reminders.`,
+      tone: 'danger',
+      targetScreen: 'due',
+    });
+  }
+  if (dueEmis.count > 0) {
+    tips.push({
+      id: 'emi',
+      text:
+        lang === 'bn'
+          ? `${dueEmis.count} টি কিস্তি প্রদেয় (${formatTaka(dueEmis.totalDueAmount)}) — আদায় করুন।`
+          : `${dueEmis.count} EMI installment(s) due (${formatTaka(dueEmis.totalDueAmount)}) — collect now.`,
+      tone: 'warning',
+      targetScreen: 'emi',
+    });
+  }
+  if (summary.lowStockCount > 0) {
+    tips.push({
+      id: 'low_stock',
+      text:
+        lang === 'bn'
+          ? `${summary.lowStockCount} টি পণ্যের স্টক কম — রিস্টক করুন।`
+          : `${summary.lowStockCount} low-stock item(s) — plan reorder soon.`,
+      tone: 'warning',
+      targetScreen: 'stock',
+    });
+  }
+  if (summary.netProfit < 0) {
+    tips.push({
+      id: 'neg_profit',
+      text:
+        lang === 'bn'
+          ? `গত ৩০ দিনে নিট লোকসান ${formatTaka(summary.netProfit)} — খরচ পর্যালোচনা করুন।`
+          : `30-day net profit is negative (${formatTaka(summary.netProfit)}) — review expenses.`,
+      tone: 'danger',
+      targetScreen: 'expense',
+    });
+  }
+  if (deadStock.length > 0) {
+    const cap = roundMoney(deadStock.reduce((s, d) => s + d.tiedUpCapital, 0));
+    tips.push({
+      id: 'dead_stock',
+      text:
+        lang === 'bn'
+          ? `${deadStock.length} টি ধীরগতির পণ্যে ${formatTaka(cap)} আটকে আছে — ছাড়ে বিক্রি করুন।`
+          : `${deadStock.length} slow-moving item(s) tie up ${formatTaka(cap)} — consider promos.`,
+      tone: 'info',
+      targetScreen: 'report',
+    });
+  }
+
+  const finalTips: HealthTip[] =
+    tips.length > 0
+      ? tips.slice(0, 3)
+      : [
+          {
+            id: 'all_good',
+            text:
+              lang === 'bn'
+                ? 'সব হিসাব ভালো অবস্থায় আছে — প্রতিদিন বিক্রি লিখে রাখুন।'
+                : 'All metrics look healthy — keep logging daily sales.',
+            tone: 'success',
+            targetScreen: 'report',
+          },
+        ];
+
+  return {
+    score,
+    grade,
+    pillars: { profitability, creditControl, stockHygiene, cashCushion },
+    tips: finalTips,
+  };
 }

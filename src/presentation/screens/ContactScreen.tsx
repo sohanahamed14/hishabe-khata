@@ -266,7 +266,7 @@ export function ContactScreen({
           const expanded = expandedId === contact.id;
           const ledger = expanded ? buildPartyLedger(snapshot, contact.name, contact.type) : null;
           const statementText = expanded
-            ? buildPartyStatementText(snapshot, contact.name, contact.type)
+            ? buildPartyStatementText(snapshot, contact.name, contact.type, lang)
             : '';
 
           return (

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
 import {
   buildCashBook,
   buildDayEndTallyText,
@@ -8,6 +8,7 @@ import {
   buildReportText,
   buildSalesCsv,
   buildStockCsv,
+  computeBusinessHealth,
   computeDailyTrend,
   computeDashboardSummary,
   computeDeadStock,
@@ -33,6 +34,7 @@ import {
 } from '../components/ui';
 import { shareText } from '../contactActions';
 import { copy, type Lang } from '../i18n';
+import type { NavOptions, ScreenKey } from './HomeScreen';
 import { getMethodColors, radius, tabularNums, useTheme, useThemedStyles, type Palette } from '../theme';
 
 const CASH_PAGE_SIZE = 20;
@@ -41,6 +43,7 @@ interface Props {
   lang: Lang;
   snapshot: KhataSnapshot;
   dayKey?: string;
+  onNavigate?: (screen: ScreenKey, opts?: NavOptions) => void;
   onError: (msg: string) => void;
 }
 
@@ -110,6 +113,37 @@ const createStyles = (c: Palette) => ({
   },
   trendBarFill: { width: '100%' as const, borderRadius: 6 },
   trendDate: { fontSize: 10, fontWeight: '700' as const, color: c.inkMuted },
+  healthHead: { flexDirection: 'row' as const, justifyContent: 'space-between' as const, alignItems: 'center' as const, gap: 8 },
+  healthScore: { fontSize: 24, fontWeight: '900' as const, color: c.ink, ...tabularNums },
+  healthScoreSub: { fontSize: 12, fontWeight: '700' as const, color: c.muted },
+  pillarGrid: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: 8 },
+  pillarBox: {
+    flexBasis: '47%' as const,
+    flexGrow: 1,
+    backgroundColor: c.surfaceAlt,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: c.border,
+    padding: 9,
+    gap: 5,
+  },
+  pillarTop: { flexDirection: 'row' as const, justifyContent: 'space-between' as const, alignItems: 'center' as const },
+  pillarLabel: { fontSize: 11, fontWeight: '700' as const, color: c.inkMuted },
+  pillarVal: { fontSize: 11, fontWeight: '900' as const, color: c.ink, ...tabularNums },
+  pillarTrack: { height: 6, borderRadius: 4, backgroundColor: c.segmentTrack, overflow: 'hidden' as const },
+  pillarFill: { height: '100%' as const, borderRadius: 4 },
+  tipRow: {
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    justifyContent: 'space-between' as const,
+    gap: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+  },
+  tipText: { flex: 1, fontSize: 12, fontWeight: '700' as const },
+  tipArrow: { fontSize: 13, fontWeight: '900' as const },
 });
 
 function CashBox({ label, value, color }: { label: string; value: string; color: string }) {
@@ -162,7 +196,7 @@ function StatLine({ label, value, bold }: { label: string; value: string; bold?:
   );
 }
 
-export function ReportScreen({ lang, snapshot, dayKey, onError }: Props) {
+export function ReportScreen({ lang, snapshot, dayKey, onNavigate, onError }: Props) {
   const t = copy[lang];
   const { colors: c } = useTheme();
   const styles = useThemedStyles(createStyles);
@@ -178,20 +212,21 @@ export function ReportScreen({ lang, snapshot, dayKey, onError }: Props) {
     { key: 'all', label: t.allTime },
   ];
 
-  const { summary, top, customers, growth, cashBook, paymentSplit, expenseSplit, trend, deadStock } =
+  const { summary, top, customers, growth, health, cashBook, paymentSplit, expenseSplit, trend, deadStock } =
     useMemo(
       () => ({
         summary: computeDashboardSummary(snapshot, period),
         top: topProducts(snapshot, period),
         customers: topCustomers(snapshot, period),
         growth: computeGrowthComparison(snapshot),
+        health: computeBusinessHealth(snapshot, lang),
         cashBook: buildCashBook(snapshot).filter((entry) => inPeriod(entry.createdAt, period)),
         paymentSplit: computePaymentBreakdown(snapshot, period),
         expenseSplit: computeExpenseBreakdown(snapshot, period),
         trend: computeDailyTrend(snapshot, 7),
         deadStock: computeDeadStock(snapshot, 30),
       }),
-      [snapshot, period, dayKey]
+      [snapshot, period, dayKey, lang]
     );
 
   const shownCashBook = cashBook.slice(0, cashLimit);
@@ -249,7 +284,7 @@ export function ReportScreen({ lang, snapshot, dayKey, onError }: Props) {
         />
         <Button
           label="Statement"
-          onPress={() => void shareText(buildReportText(snapshot, period), onError)}
+          onPress={() => void shareText(buildReportText(snapshot, period, new Date(), lang), onError)}
           style={styles.flex}
         />
       </View>
@@ -286,6 +321,86 @@ export function ReportScreen({ lang, snapshot, dayKey, onError }: Props) {
           style={styles.flex}
         />
       </View>
+
+      <Card>
+        <View style={styles.healthHead}>
+          <View>
+            <Text style={styles.cardTitle}>{t.shopHealth}</Text>
+            <Text style={styles.healthScore}>
+              {health.score}
+              <Text style={styles.healthScoreSub}>/100</Text>
+            </Text>
+          </View>
+          <Badge
+            label={
+              health.grade === 'excellent'
+                ? t.healthExcellent
+                : health.grade === 'good'
+                  ? t.healthGood
+                  : health.grade === 'attention'
+                    ? t.healthAttention
+                    : t.healthCritical
+            }
+            tone={
+              health.grade === 'excellent' || health.grade === 'good'
+                ? 'success'
+                : health.grade === 'attention'
+                  ? 'warning'
+                  : 'danger'
+            }
+          />
+        </View>
+        <View style={styles.pillarGrid}>
+          {[
+            { label: t.pillarProfit, val: health.pillars.profitability },
+            { label: t.pillarCredit, val: health.pillars.creditControl },
+            { label: t.pillarStock, val: health.pillars.stockHygiene },
+            { label: t.pillarCash, val: health.pillars.cashCushion },
+          ].map((p) => {
+            const pColor = p.val >= 20 ? c.success : p.val >= 12 ? c.warning : c.danger;
+            return (
+              <View key={p.label} style={styles.pillarBox}>
+                <View style={styles.pillarTop}>
+                  <Text style={styles.pillarLabel}>{p.label}</Text>
+                  <Text style={[styles.pillarVal, { color: pColor }]}>{p.val}/25</Text>
+                </View>
+                <View style={styles.pillarTrack}>
+                  <View
+                    style={[
+                      styles.pillarFill,
+                      { width: `${Math.max(4, Math.round((p.val / 25) * 100))}%`, backgroundColor: pColor },
+                    ]}
+                  />
+                </View>
+              </View>
+            );
+          })}
+        </View>
+        {health.tips.map((tip) => {
+          const tipStyle =
+            tip.tone === 'danger'
+              ? { bg: c.dangerSoft, fg: c.danger }
+              : tip.tone === 'warning'
+                ? { bg: c.warningSoft, fg: c.warning }
+                : tip.tone === 'success'
+                  ? { bg: c.successSoft, fg: c.success }
+                  : { bg: c.blueSoft, fg: c.blue };
+          return (
+            <Pressable
+              key={tip.id}
+              style={[styles.tipRow, { backgroundColor: tipStyle.bg, borderColor: tipStyle.fg }]}
+              onPress={() => {
+                if (tip.targetScreen !== 'report') onNavigate?.(tip.targetScreen);
+              }}
+            >
+              <Text style={[styles.tipText, { color: tipStyle.fg }]}>{tip.text}</Text>
+              {tip.targetScreen !== 'report' && (
+                <Text style={[styles.tipArrow, { color: tipStyle.fg }]}>→</Text>
+              )}
+            </Pressable>
+          );
+        })}
+      </Card>
 
       <Card>
         <Text style={styles.cardTitle}>{t.growthTitle}</Text>

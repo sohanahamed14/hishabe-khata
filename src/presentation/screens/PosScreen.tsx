@@ -204,6 +204,16 @@ const createStyles = (c: Palette, isDark: boolean) => ({
   splitToggleActive: { backgroundColor: c.chipActiveBg, borderColor: c.chipActiveBg },
   splitToggleText: { fontSize: 11, fontWeight: '800' as const, color: c.inkMuted },
   splitToggleTextActive: { color: c.chipActiveFg },
+  modeToggleBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 10,
+    borderRadius: radius.sm,
+    backgroundColor: c.chipActiveBg,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+    minWidth: 38,
+  },
+  modeToggleText: { color: c.chipActiveFg, fontSize: 13, fontWeight: '900' as const },
   splitBox: {
     backgroundColor: c.surfaceAlt,
     borderWidth: 1,
@@ -333,6 +343,7 @@ export function PosScreen({
   const [limit, setLimit] = useState(PAGE_SIZE);
   const [cart, setCart] = useState<CartLine[]>([]);
   const [discount, setDiscount] = useState('');
+  const [discountMode, setDiscountMode] = useState<'flat' | 'pct'>('flat');
   const [taxRate, setTaxRate] = useState('');
   const [paid, setPaid] = useState('');
   const [method, setMethod] = useState<PaymentMethod>('cash');
@@ -398,6 +409,7 @@ export function PosScreen({
     } else {
       setCart(restored);
       setDiscount('');
+      setDiscountMode('flat');
       setTaxRate('');
       setPaid('');
       setSplitEnabled(false);
@@ -475,8 +487,14 @@ export function PosScreen({
     cart.reduce((sum, l) => sum + (productById.get(l.productId)?.costPrice ?? 0) * l.qty, 0)
   );
   const rawDiscount = discount.trim() === '' ? 0 : parseNumberInput(discount);
+  const discountPct =
+    discountMode === 'pct' && Number.isFinite(rawDiscount)
+      ? Math.max(0, Math.min(100, rawDiscount))
+      : 0;
   const discountValue = Number.isFinite(rawDiscount)
-    ? roundMoney(Math.min(subtotal, Math.max(0, rawDiscount)))
+    ? discountMode === 'pct'
+      ? roundMoney((subtotal * discountPct) / 100)
+      : roundMoney(Math.min(subtotal, Math.max(0, rawDiscount)))
     : 0;
   const afterDiscount = roundMoney(subtotal - discountValue);
   const estProfit = roundMoney(afterDiscount - cartCost);
@@ -626,7 +644,11 @@ export function PosScreen({
       onError('Enter a valid non-negative discount.');
       return;
     }
-    if (rawDiscount > subtotal) {
+    if (discountMode === 'pct' && rawDiscount > 100) {
+      onError('Discount % must be between 0 and 100.');
+      return;
+    }
+    if (discountMode === 'flat' && rawDiscount > subtotal) {
       onError('Discount cannot exceed the subtotal.');
       return;
     }
@@ -677,6 +699,7 @@ export function PosScreen({
     if (ok) {
       setCart([]);
       setDiscount('');
+      setDiscountMode('flat');
       setTaxRate('');
       setPaid('');
       setSplitEnabled(false);
@@ -693,7 +716,11 @@ export function PosScreen({
       onError('Enter a valid non-negative discount.');
       return;
     }
-    if (rawDiscount > subtotal) {
+    if (discountMode === 'pct' && rawDiscount > 100) {
+      onError('Discount % must be between 0 and 100.');
+      return;
+    }
+    if (discountMode === 'flat' && rawDiscount > subtotal) {
       onError('Discount cannot exceed the subtotal.');
       return;
     }
@@ -720,6 +747,7 @@ export function PosScreen({
       setQuoteNote('');
       setCart([]);
       setDiscount('');
+      setDiscountMode('flat');
       setTaxRate('');
       setPaid('');
       setSplitEnabled(false);
@@ -778,6 +806,7 @@ export function PosScreen({
     if (ok) {
       setCart([]);
       setDiscount('');
+      setDiscountMode('flat');
       setTaxRate('');
       setPaid('');
       setSplitEnabled(false);
@@ -1120,11 +1149,20 @@ export function PosScreen({
               <View style={styles.row}>
                 <Input
                   style={styles.flex}
-                  placeholder="Discount ৳"
+                  placeholder={discountMode === 'pct' ? 'Disc %' : 'Disc ৳'}
                   keyboardType="numeric"
                   value={discount}
                   onChangeText={setDiscount}
                 />
+                <Pressable
+                  style={styles.modeToggleBtn}
+                  onPress={() => {
+                    setDiscountMode((m) => (m === 'flat' ? 'pct' : 'flat'));
+                    setDiscount('');
+                  }}
+                >
+                  <Text style={styles.modeToggleText}>{discountMode === 'pct' ? '%' : '৳'}</Text>
+                </Pressable>
                 <Input
                   style={styles.flex}
                   placeholder="VAT %"
@@ -1140,6 +1178,20 @@ export function PosScreen({
                   onChangeText={setPaid}
                 />
               </View>
+
+              {discountMode === 'pct' && subtotal > 0 && (
+                <View style={styles.tenderRow}>
+                  {[5, 10, 15].map((pct) => (
+                    <Pressable
+                      key={pct}
+                      style={styles.tenderChip}
+                      onPress={() => setDiscount(String(pct))}
+                    >
+                      <Text style={styles.tenderText}>{pct}%</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              )}
 
               <MethodChips
                 value={method}
@@ -1222,7 +1274,10 @@ export function PosScreen({
               <View style={styles.totals}>
                 <TotalLine label="Subtotal" value={formatTaka(subtotal)} />
                 {discountValue > 0 && (
-                  <TotalLine label="Discount" value={`-${formatTaka(discountValue)}`} />
+                  <TotalLine
+                    label={discountMode === 'pct' ? `Discount (${discountPct}%)` : 'Discount'}
+                    value={`-${formatTaka(discountValue)}`}
+                  />
                 )}
                 {taxAmt > 0 && (
                   <TotalLine label={`VAT/Tax (${taxPct}%)`} value={`+${formatTaka(taxAmt)}`} />

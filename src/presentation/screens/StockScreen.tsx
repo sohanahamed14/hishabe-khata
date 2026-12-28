@@ -539,6 +539,20 @@ export function StockScreen({
             <Input style={styles.flex} placeholder="Sell ৳" keyboardType="numeric" value={sell} onChangeText={setSell} />
             <Input style={styles.flex} placeholder={`Qty (${unit || 'pcs'})`} keyboardType="numeric" value={qty} onChangeText={setQty} />
           </View>
+          {(() => {
+            const cVal = cost.trim() === '' ? 0 : parseNumberInput(cost);
+            const sVal = parseNumberInput(sell);
+            if (!Number.isFinite(cVal) || !Number.isFinite(sVal) || sVal <= 0) return null;
+            const profit = Math.round((sVal - cVal) * 100) / 100;
+            const margin = Math.round(((sVal - cVal) / sVal) * 100);
+            if (profit < 0) return <Badge label={`${t.belowCostWarn} (${formatTaka(profit)})`} tone="danger" />;
+            return (
+              <Badge
+                label={`${t.unitMargin}: +${formatTaka(profit)} (${margin}%)`}
+                tone={margin >= 10 ? 'success' : 'warning'}
+              />
+            );
+          })()}
           <View style={styles.row}>
             <Input style={styles.flex} placeholder="Barcode (opt)" value={barcode} onChangeText={setBarcode} />
             <Input style={styles.flex} placeholder="YYYY-MM-DD" value={expiryDate} onChangeText={setExpiryDate} />
@@ -647,6 +661,20 @@ export function StockScreen({
               <Input style={styles.flex} placeholder="Cost ৳" keyboardType="numeric" value={editCost} onChangeText={setEditCost} />
               <Input style={styles.flex} placeholder="Sell ৳" keyboardType="numeric" value={editSell} onChangeText={setEditSell} />
             </View>
+            {(() => {
+              const cVal = parseNumberInput(editCost);
+              const sVal = parseNumberInput(editSell);
+              if (!Number.isFinite(cVal) || !Number.isFinite(sVal) || sVal <= 0) return null;
+              const profit = Math.round((sVal - cVal) * 100) / 100;
+              const margin = Math.round(((sVal - cVal) / sVal) * 100);
+              if (profit < 0) return <Badge label={`${t.belowCostWarn} (${formatTaka(profit)})`} tone="danger" />;
+              return (
+                <Badge
+                  label={`${t.unitMargin}: +${formatTaka(profit)} (${margin}%)`}
+                  tone={margin >= 10 ? 'success' : 'warning'}
+                />
+              );
+            })()}
             <View style={styles.row}>
               <Input style={styles.flex} placeholder="Stock" keyboardType="numeric" value={editStock} onChangeText={setEditStock} />
               <Input style={styles.flex} placeholder="Low at" keyboardType="numeric" value={editLow} onChangeText={setEditLow} />

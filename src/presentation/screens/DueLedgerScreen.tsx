@@ -4,6 +4,7 @@ import type { AddManualDueInput, CollectDueInput } from '../../application/useCa
 import {
   buildDuePaymentReceiptText,
   buildDueReminderText,
+  buildOverdueSummaryText,
   buildPartyLedger,
   buildPartyStatementText,
   formatDate,
@@ -350,8 +351,8 @@ export function DueLedgerScreen({
   );
   const activeStatement = useMemo(
     () =>
-      ledgerParty ? buildPartyStatementText(snapshot, ledgerParty.partyName, ledgerParty.type) : '',
-    [ledgerParty, snapshot]
+      ledgerParty ? buildPartyStatementText(snapshot, ledgerParty.partyName, ledgerParty.type, lang) : '',
+    [ledgerParty, snapshot, lang]
   );
 
   const dueReceiptText = lastDuePayment
@@ -376,12 +377,22 @@ export function DueLedgerScreen({
         title={t.dueBookTitle}
         count={ofType.length}
         action={
-          <Button
-            label={showAddForm ? t.close : t.addBaki}
-            tone={showAddForm ? 'soft' : 'primary'}
-            compact
-            onPress={() => setShowAddForm((prev) => !prev)}
-          />
+          <View style={styles.actions}>
+            {filter === 'customer' && overdueCount > 0 && (
+              <Button
+                label={t.shareOverdue}
+                tone="soft"
+                compact
+                onPress={() => void shareText(buildOverdueSummaryText(snapshot, 7, lang), onError)}
+              />
+            )}
+            <Button
+              label={showAddForm ? t.close : t.addBaki}
+              tone={showAddForm ? 'soft' : 'primary'}
+              compact
+              onPress={() => setShowAddForm((prev) => !prev)}
+            />
+          </View>
         }
       />
 
